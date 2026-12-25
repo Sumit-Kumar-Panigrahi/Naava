@@ -44,25 +44,41 @@ function App() {
     return json ? JSON.parse(json) : [];
   });
   const [showSearchHistory, setShowSearchHistory] = useState(false);
+  const [apiError, setApiError] = useState('');
   
   const iframeRef = useRef(null);
 
   const searchSongs = async (searchQuery) => {
-    if (!searchQuery.trim()) return;
+    const trimmedQuery = searchQuery.trim();
+    if (!trimmedQuery) return;
+    setApiError('');
     try {
-      const response = await fetch(`https://www.googleapis.com/youtube/v3/search?part=snippet&q=${searchQuery}&type=video&maxResults=20&videoCategoryId=10&key=AIzaSyDXQPjrw83WYfHv4cj2LYGybS7hh6yenYI`);
-      const data = await response.json();
-      if (data.items) {
-        const results = data.items.map(item => ({
-          videoId: item.id.videoId,
-          title: item.snippet.title,
-          thumbnail: item.snippet.thumbnails.high.url,
-          channel: item.snippet.channelTitle
-        }));
-        setSongs(results);
+      const params = new URLSearchParams({ q: trimmedQuery });
+      const response = await fetch(`/api/search?${params.toString()}`);
+      let data = null;
+      try {
+        data = await response.json();
+      } catch {
+        data = null;
+      }
+      if (!response.ok) {
+        const message = typeof data?.error?.message === 'string'
+          ? data.error.message
+          : 'Unable to load music right now. Please try again.';
+        setSongs([]);
+        setApiError(message);
+        return;
+      }
+      if (Array.isArray(data?.items)) {
+        setSongs(data.items);
+      } else {
+        setSongs([]);
+        setApiError('The music service returned an unexpected response.');
       }
     } catch (error) {
       console.error("Error fetching songs:", error);
+      setSongs([]);
+      setApiError('Unable to reach the music service. Check your connection and try again.');
     }
   };
 
@@ -345,7 +361,13 @@ function App() {
 
           {/* Songs Grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-6">
-            {currentPlaylist.length > 0 ? (
+            {apiError ? (
+              <div role="alert" className="col-span-full py-32 flex flex-col items-center justify-center text-zinc-500 animate-fade-in text-center">
+                 <Radio size={64} className="mb-4 opacity-20" />
+                 <p className="text-xl font-bold tracking-tight text-zinc-300">Music unavailable</p>
+                 <p className="text-sm font-medium opacity-80 max-w-md mt-1">{apiError}</p>
+              </div>
+            ) : currentPlaylist.length > 0 ? (
               currentPlaylist.map((song, index) => (
                 <div 
                   key={song.videoId || index} 
