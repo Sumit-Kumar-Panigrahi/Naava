@@ -1,4 +1,5 @@
 const YOUTUBE_SEARCH_ENDPOINT = 'https://www.googleapis.com/youtube/v3/search';
+const YOUTUBE_VIDEOS_ENDPOINT = 'https://www.googleapis.com/youtube/v3/videos';
 const MAX_QUERY_LENGTH = 100;
 const MAX_ITEMS = 20;
 
@@ -9,6 +10,19 @@ const DEFAULT_RATE_LIMIT_MAX = 20;
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 8000;
 
 const SUCCESS_CACHE_CONTROL = 'public, max-age=60, s-maxage=300, stale-while-revalidate=600';
+
+const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
+const DEPLOYMENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+
+// Only these query keys are accepted. `dpl` is an optional Vercel deployment
+// routing parameter; it is validated, ignored, and never forwarded upstream.
+const ALLOWED_QUERY_PARAMETERS = new Set(['q', 'order', 'recency', 'dpl']);
+const ALLOWED_ORDERS = new Set(['relevance', 'viewCount', 'date']);
+const RECENCY_WINDOWS_MS = {
+  week: 7 * 24 * 60 * 60 * 1000,
+  month: 30 * 24 * 60 * 60 * 1000,
+  year: 365 * 24 * 60 * 60 * 1000,
+};
 
 const QUOTA_REASONS = new Set([
   'quotaExceeded',
@@ -77,8 +91,20 @@ function parseQuery(req) {
 
   const params = requestUrl.searchParams;
   const keys = [...new Set(params.keys())];
-  if (keys.some((key) => key !== 'q')) {
-    return { error: ['UNSUPPORTED_PARAMETER', 'Only the q parameter is supported.'] };
+  if (keys.some((key) => !ALLOWED_QUERY_PARAMETERS.has(key))) {
+    return {
+      error: ['UNSUPPORTED_PARAMETER', 'Only q, order, and recency parameters are supported.'],
+    };
+  }
+
+  if (keys.includes('dpl')) {
+    const deploymentValues = params.getAll('dpl');
+    if (
+      deploymentValues.length !== 1 ||
+      !DEPLOYMENT_ID_PATTERN.test(deploymentValues[0] || '')
+    ) {
+      return { error: ['UNSUPPORTED_PARAMETER', 'Unsupported platform parameter.'] };
+    }
   }
 
   const values = params.getAll('q');
@@ -99,7 +125,29 @@ function parseQuery(req) {
     return { error: ['INVALID_QUERY', `Query must be ${MAX_QUERY_LENGTH} characters or fewer.`] };
   }
 
-  return { query };
+  const orderValues = params.getAll('order');
+  if (orderValues.length > 1) {
+    return { error: ['INVALID_PARAMETER', 'Provide at most one order parameter.'] };
+  }
+  const order = orderValues.length === 1 ? orderValues[0] : 'relevance';
+  if (!ALLOWED_ORDERS.has(order)) {
+    return {
+      error: ['INVALID_PARAMETER', 'Parameter order must be one of: relevance, viewCount, date.'],
+    };
+  }
+
+  const recencyValues = params.getAll('recency');
+  if (recencyValues.length > 1) {
+    return { error: ['INVALID_PARAMETER', 'Provide at most one recency parameter.'] };
+  }
+  const recency = recencyValues.length === 1 ? recencyValues[0] : 'any';
+  if (recency !== 'any' && !Object.hasOwn(RECENCY_WINDOWS_MS, recency)) {
+    return {
+      error: ['INVALID_PARAMETER', 'Parameter recency must be one of: any, week, month, year.'],
+    };
+  }
+
+  return { query, order, recency };
 }
 
 function extractUpstreamReasons(errorPayload) {
@@ -117,12 +165,32 @@ function extractUpstreamReasons(errorPayload) {
   return [...new Set(reasons)].slice(0, 5);
 }
 
+function normalizePublishedAt(value) {
+  if (typeof value !== 'string') return null;
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return null;
+  return new Date(timestamp).toISOString();
+}
+
 function normalizeItems(data) {
-  const items = data.items
+  const seenVideoIds = new Set();
+  const seenTitleChannels = new Set();
+
+  return data.items
     .map((item) => {
       const videoId = typeof item?.id?.videoId === 'string' ? item.id.videoId : '';
       const snippet = item?.snippet;
-      if (!videoId || !snippet || typeof snippet.title !== 'string') return null;
+      if (!VIDEO_ID_PATTERN.test(videoId) || !snippet || typeof snippet.title !== 'string') {
+        return null;
+      }
+
+      const channel = typeof snippet.channelTitle === 'string' ? snippet.channelTitle : '';
+      const titleChannelKey = `${snippet.title.trim().toLowerCase()}|${channel.trim().toLowerCase()}`;
+      if (seenVideoIds.has(videoId) || seenTitleChannels.has(titleChannelKey)) {
+        return null;
+      }
+      seenVideoIds.add(videoId);
+      seenTitleChannels.add(titleChannelKey);
 
       const thumbnails = snippet.thumbnails || {};
       const thumbnailUrl =
@@ -135,13 +203,94 @@ function normalizeItems(data) {
         videoId,
         title: snippet.title,
         thumbnail: typeof thumbnailUrl === 'string' ? thumbnailUrl : '',
-        channel: typeof snippet.channelTitle === 'string' ? snippet.channelTitle : '',
+        channel,
+        publishedAt: normalizePublishedAt(snippet.publishedAt),
+        durationSeconds: null,
       };
     })
     .filter(Boolean)
     .slice(0, MAX_ITEMS);
+}
 
-  return items;
+function parseIsoDuration(value) {
+  if (typeof value !== 'string') return null;
+  const match = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/.exec(value);
+  if (!match) return null;
+
+  const days = Number(match[1] || 0);
+  const hours = Number(match[2] || 0);
+  const minutes = Number(match[3] || 0);
+  const seconds = Number(match[4] || 0);
+  const totalSeconds = Math.round(days * 86400 + hours * 3600 + minutes * 60 + seconds);
+  return totalSeconds > 0 ? totalSeconds : null;
+}
+
+async function readJsonResponse(response) {
+  if (typeof response.text === 'function') {
+    const text = await response.text();
+    if (!text) return null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      return null;
+    }
+  }
+  if (typeof response.json === 'function') {
+    try {
+      return await response.json();
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+async function attachDurations(items, { apiKey, fetchImpl, timeoutMs, log }) {
+  if (!items.length) return items;
+
+  const detailsUrl = new URL(YOUTUBE_VIDEOS_ENDPOINT);
+  detailsUrl.searchParams.set('part', 'contentDetails');
+  detailsUrl.searchParams.set('id', items.map((item) => item.videoId).join(','));
+  detailsUrl.searchParams.set('key', apiKey);
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetchImpl(detailsUrl, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      log('warn', 'duration_lookup_failed', { status: response.status });
+      return items;
+    }
+
+    const data = await readJsonResponse(response);
+    const durations = new Map();
+    if (Array.isArray(data?.items)) {
+      for (const item of data.items) {
+        if (typeof item?.id !== 'string') continue;
+        const seconds = parseIsoDuration(item?.contentDetails?.duration);
+        if (seconds !== null) durations.set(item.id, seconds);
+      }
+    }
+
+    return items.map((item) => ({
+      ...item,
+      durationSeconds: durations.get(item.videoId) ?? null,
+    }));
+  } catch (error) {
+    const isAbort = error?.name === 'AbortError';
+    log('warn', isAbort ? 'duration_lookup_timeout' : 'duration_lookup_error', {
+      errorName: typeof error?.name === 'string' ? error.name : 'Error',
+    });
+    return items;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 export function createSearchHandler(options = {}) {
@@ -182,7 +331,7 @@ export function createSearchHandler(options = {}) {
         sendError(res, 400, parsed.error[0], parsed.error[1]);
         return;
       }
-      const { query } = parsed;
+      const { query, order, recency } = parsed;
 
       const apiKey = typeof env.YOUTUBE_API_KEY === 'string' ? env.YOUTUBE_API_KEY.trim() : '';
       if (!apiKey) {
@@ -221,7 +370,7 @@ export function createSearchHandler(options = {}) {
         }
       }
 
-      const cacheKey = query.toLowerCase();
+      const cacheKey = `${query.toLowerCase()}|${order}|${recency}`;
       const cached = cache.get(cacheKey);
       if (cached && cached.expiresAt > timestamp) {
         cache.delete(cacheKey);
@@ -240,6 +389,11 @@ export function createSearchHandler(options = {}) {
       upstreamUrl.searchParams.set('type', 'video');
       upstreamUrl.searchParams.set('maxResults', String(MAX_ITEMS));
       upstreamUrl.searchParams.set('videoCategoryId', '10');
+      upstreamUrl.searchParams.set('order', order);
+      if (recency !== 'any') {
+        const publishedAfter = new Date(timestamp - RECENCY_WINDOWS_MS[recency]).toISOString();
+        upstreamUrl.searchParams.set('publishedAfter', publishedAfter);
+      }
       upstreamUrl.searchParams.set('key', apiKey);
 
       const controller = new AbortController();
@@ -253,14 +407,7 @@ export function createSearchHandler(options = {}) {
           headers: { Accept: 'application/json' },
           signal: controller.signal,
         });
-        const text = await upstreamResponse.text();
-        if (text) {
-          try {
-            data = JSON.parse(text);
-          } catch {
-            data = null;
-          }
-        }
+        data = await readJsonResponse(upstreamResponse);
       } catch (error) {
         const isAbort = error?.name === 'AbortError';
         log(isAbort ? 'warn' : 'error', isAbort ? 'upstream_timeout' : 'upstream_network_error', {
@@ -314,9 +461,19 @@ export function createSearchHandler(options = {}) {
         return;
       }
 
+      const normalizedItems = normalizeItems(data);
+      const items = await attachDurations(normalizedItems, {
+        apiKey,
+        fetchImpl,
+        timeoutMs: upstreamTimeoutMs,
+        log,
+      });
+
       const payload = {
-        items: normalizeItems(data),
+        items,
         query,
+        order,
+        recency,
         totalResults:
           typeof data.pageInfo?.totalResults === 'number'
             ? data.pageInfo.totalResults
