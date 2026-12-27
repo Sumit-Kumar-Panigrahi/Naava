@@ -15,6 +15,8 @@ function createApiMiddleware() {
     { prefix: '/api/auth/session', handler: authHandlers.session, label: '[api/auth/session]' },
     { prefix: '/api/auth/login', handler: authHandlers.login, label: '[api/auth/login]' },
     { prefix: '/api/auth/signup', handler: authHandlers.signup, label: '[api/auth/signup]' },
+    { prefix: '/api/auth/verify-otp', handler: authHandlers.verifyOtp, label: '[api/auth/verify-otp]' },
+    { prefix: '/api/auth/resend-otp', handler: authHandlers.resendOtp, label: '[api/auth/resend-otp]' },
     { prefix: '/api/auth/logout', handler: authHandlers.logout, label: '[api/auth/logout]' },
     { prefix: '/api/auth/recover', handler: authHandlers.recover, label: '[api/auth/recover]' },
     { prefix: '/api/auth/password', handler: authHandlers.password, label: '[api/auth/password]' },

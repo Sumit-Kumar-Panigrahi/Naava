@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Clock, Sparkles, X } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { CheckCircle2, Clock, Sparkles, X } from 'lucide-react';
 import { syncStatusLabel } from '../lib/cloud.js';
 
 const inputClass =
@@ -53,6 +53,23 @@ function FormMessages({ error, notice }) {
   return null;
 }
 
+function SignupVerifiedPanel({ onContinue }) {
+  return (
+    <div role="status" aria-live="polite">
+      <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-full border border-emerald-400/25 bg-emerald-400/10 text-emerald-300">
+        <CheckCircle2 size={22} aria-hidden="true" />
+      </div>
+      <h3 className="mb-2 text-2xl font-black">Email Verified</h3>
+      <p className="mb-5 text-sm text-zinc-400">
+        Your NAAVA account is verified. Your library can now sync securely across your devices.
+      </p>
+      <button type="button" onClick={onContinue} className={primaryButtonClass}>
+        Continue to NAAVA
+      </button>
+    </div>
+  );
+}
+
 export default function AccountModals({
   activeModal,
   onClose,
@@ -65,19 +82,42 @@ export default function AccountModals({
   syncState,
   onLogin,
   onSignup,
+  onVerifyOtp,
+  onResendOtp,
   onRecover,
   onUpdatePassword,
   onLogout,
   onClearNotice,
 }) {
+  const [signupVerified, setSignupVerified] = useState(false);
+
+  const closeModal = useCallback(() => {
+    setSignupVerified(false);
+    onClose();
+  }, [onClose]);
+
+  const switchModal = useCallback(
+    (modal) => {
+      setSignupVerified(false);
+      onSwitchModal(modal);
+    },
+    [onSwitchModal],
+  );
+
   useEffect(() => {
     if (!activeModal) return undefined;
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') closeModal();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeModal, onClose]);
+  }, [activeModal, closeModal]);
+
+  const handleVerifyOtp = async (details) => {
+    const result = await onVerifyOtp(details);
+    if (result?.ok) setSignupVerified(true);
+    return result;
+  };
 
   if (!activeModal) return null;
 
@@ -85,7 +125,7 @@ export default function AccountModals({
 
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-md" onClick={onClose} aria-hidden="true" />
+      <div className="absolute inset-0 bg-black/60 backdrop-blur-md" onClick={closeModal} aria-hidden="true" />
 
       <div
         role="dialog"
@@ -95,7 +135,7 @@ export default function AccountModals({
       >
         <button
           type="button"
-          onClick={onClose}
+          onClick={closeModal}
           aria-label="Close dialog"
           className="absolute right-6 top-6 text-zinc-500 transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
         >
@@ -109,19 +149,19 @@ export default function AccountModals({
                 user={user}
                 syncState={syncState}
                 onLogout={onLogout}
-                onClose={onClose}
+                onClose={closeModal}
               />
             ) : (
               <LoginForm
                 onLogin={onLogin}
-                onClose={onClose}
-                onSwitchModal={onSwitchModal}
+                onClose={closeModal}
+                onSwitchModal={switchModal}
                 notice={notice}
                 onClearNotice={onClearNotice}
               />
             )
           ) : (
-            <LoginPlaceholder unavailable={unavailable} onSwitchModal={onSwitchModal} />
+            <LoginPlaceholder unavailable={unavailable} onSwitchModal={switchModal} />
           ))}
 
         {activeModal === 'forgot' &&
@@ -129,7 +169,7 @@ export default function AccountModals({
             recoveryMode ? (
               <UpdatePasswordForm
                 onUpdatePassword={onUpdatePassword}
-                onClose={onClose}
+                onClose={closeModal}
                 notice={notice}
                 onClearNotice={onClearNotice}
               />
@@ -138,40 +178,44 @@ export default function AccountModals({
                 user={user}
                 syncState={syncState}
                 onLogout={onLogout}
-                onClose={onClose}
+                onClose={closeModal}
               />
             ) : (
               <RecoverForm
                 onRecover={onRecover}
-                onSwitchModal={onSwitchModal}
+                onSwitchModal={switchModal}
                 notice={notice}
                 onClearNotice={onClearNotice}
               />
             )
           ) : (
-            <ForgotPlaceholder unavailable={unavailable} onSwitchModal={onSwitchModal} />
+            <ForgotPlaceholder unavailable={unavailable} onSwitchModal={switchModal} />
           ))}
 
         {activeModal === 'signup' &&
           (isConfigured ? (
-            user ? (
+            signupVerified ? (
+              <SignupVerifiedPanel onContinue={closeModal} />
+            ) : user ? (
               <SignedInPanel
                 user={user}
                 syncState={syncState}
                 onLogout={onLogout}
-                onClose={onClose}
+                onClose={closeModal}
               />
             ) : (
               <SignupForm
                 onSignup={onSignup}
-                onClose={onClose}
-                onSwitchModal={onSwitchModal}
+                onVerifyOtp={handleVerifyOtp}
+                onResendOtp={onResendOtp}
+                onClose={closeModal}
+                onSwitchModal={switchModal}
                 notice={notice}
                 onClearNotice={onClearNotice}
               />
             )
           ) : (
-            <SignupPlaceholder unavailable={unavailable} onSwitchModal={onSwitchModal} />
+            <SignupPlaceholder unavailable={unavailable} onSwitchModal={switchModal} />
           ))}
 
         {activeModal === 'upgrade' && <UpgradeModal />}
@@ -468,13 +512,26 @@ function LoginForm({ onLogin, onClose, onSwitchModal, notice, onClearNotice }) {
   );
 }
 
-function SignupForm({ onSignup, onClose, onSwitchModal }) {
+function SignupForm({ onSignup, onVerifyOtp, onResendOtp, onClose, onSwitchModal }) {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [confirmationEmail, setConfirmationEmail] = useState('');
+  const [otp, setOtp] = useState('');
+  const [otpError, setOtpError] = useState('');
+  const [otpNotice, setOtpNotice] = useState('');
+  const [verifying, setVerifying] = useState(false);
+  const [verified, setVerified] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+
+  useEffect(() => {
+    if (cooldown <= 0) return undefined;
+    const timer = setTimeout(() => setCooldown((seconds) => Math.max(0, seconds - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [cooldown]);
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -501,9 +558,14 @@ function SignupForm({ onSignup, onClose, onSwitchModal }) {
         onClose();
         return;
       }
-      if (result?.ok && result.requiresEmailConfirmation) {
+      if (result?.ok && (result.requiresEmailOtp || result.requiresEmailConfirmation)) {
         setConfirmationEmail(trimmedEmail);
         setPassword('');
+        setOtp('');
+        setOtpError('');
+        setOtpNotice('');
+        setCooldown(60);
+        setSubmitting(false);
         return;
       }
       setError(result?.error || 'Could not create your account. Please try again.');
@@ -513,22 +575,160 @@ function SignupForm({ onSignup, onClose, onSwitchModal }) {
     setSubmitting(false);
   };
 
+  const handleVerifyOtp = async (event) => {
+    event.preventDefault();
+    if (verifying) return;
+    if (!/^\d{6}$/.test(otp)) {
+      setOtpError('Enter the 6-digit verification code from your email.');
+      return;
+    }
+    setVerifying(true);
+    setOtpError('');
+    setOtpNotice('');
+    try {
+      const result = await onVerifyOtp({ email: confirmationEmail, token: otp });
+      if (result?.ok) {
+        setOtp('');
+        setVerified(true);
+        setVerifying(false);
+        return;
+      }
+      setOtpError(result?.error || 'That verification code is invalid or expired. Request a new code.');
+    } catch {
+      setOtpError('Could not verify the code. Please try again.');
+    }
+    setVerifying(false);
+  };
+
+  const handleResendOtp = async () => {
+    if (resending || cooldown > 0) return;
+    setResending(true);
+    setOtpError('');
+    setOtpNotice('');
+    try {
+      const result = await onResendOtp({ email: confirmationEmail });
+      if (result?.ok) {
+        setOtp('');
+        setOtpNotice(result.message || 'If this email is awaiting verification, a new 6-digit code has been sent.');
+        setCooldown(60);
+      } else {
+        setOtpError(result?.error || 'Could not send a new verification code. Please try again.');
+        if (result?.status === 429) setCooldown(60);
+      }
+    } catch {
+      setOtpError('Could not send a new verification code. Please try again.');
+    }
+    setResending(false);
+  };
+
+  const resetSignup = () => {
+    setConfirmationEmail('');
+    setOtp('');
+    setOtpError('');
+    setOtpNotice('');
+    setCooldown(0);
+    setSubmitting(false);
+    setResending(false);
+  };
+
+  if (verified) {
+    return (
+      <div role="status" aria-live="polite">
+        <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-full border border-emerald-400/25 bg-emerald-400/10 text-emerald-300">
+          <CheckCircle2 size={22} aria-hidden="true" />
+        </div>
+        <h3 className="mb-2 text-2xl font-black">Email Verified</h3>
+        <p className="mb-5 text-sm text-zinc-400">
+          Your NAAVA account is verified. Your library can now sync securely across your devices.
+        </p>
+        <button type="button" onClick={onClose} className={primaryButtonClass}>
+          Continue to NAAVA
+        </button>
+      </div>
+    );
+  }
+
   if (confirmationEmail) {
     return (
       <div>
-        <h3 className="mb-2 text-2xl font-black">Check Your Email</h3>
+        <h3 className="mb-2 text-2xl font-black">Verify Your Email</h3>
         <p className="mb-5 text-sm text-zinc-400">
-          We sent a confirmation link to <span className="font-semibold text-zinc-200">{confirmationEmail}</span>.
-          Confirm your email address, then return to log in. Your local library stays on this device until
-          your first sync.
+          We sent a 6-digit verification code to{' '}
+          <span className="font-semibold text-zinc-200">{confirmationEmail}</span>. Enter the code below to
+          activate your account. Your local library stays on this device until your first sync.
         </p>
-        <button
-          type="button"
-          onClick={() => onSwitchModal('login')}
-          className={primaryButtonClass}
-        >
-          Back to login
-        </button>
+
+        <FormMessages error={otpError} notice={otpNotice} />
+
+        <form className="space-y-4" onSubmit={handleVerifyOtp} noValidate>
+          <div>
+            <label htmlFor="signup-otp" className="mb-2 block text-xs font-semibold text-zinc-300">
+              6-digit verification code
+            </label>
+            <input
+              id="signup-otp"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]*"
+              maxLength={6}
+              placeholder="000000"
+              aria-label="Six-digit verification code"
+              value={otp}
+              onChange={(event) => {
+                const digits = event.target.value.replace(/\D/g, '').slice(0, 6);
+                setOtp(digits);
+                if (otpError) setOtpError('');
+                if (otpNotice) setOtpNotice('');
+              }}
+              className={`${inputClass} text-center text-xl font-bold tracking-[0.45em] placeholder:text-zinc-600`}
+            />
+            <p className="mt-2 text-[11px] leading-relaxed text-zinc-500">
+              The code expires in 10 minutes. Check your spam or promotions folder if it doesn&apos;t arrive.
+            </p>
+          </div>
+          <button
+            type="submit"
+            disabled={verifying}
+            aria-busy={verifying}
+            className={primaryButtonClass}
+          >
+            {verifying ? 'Verifying…' : 'Verify email'}
+          </button>
+        </form>
+
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={handleResendOtp}
+            disabled={resending || cooldown > 0}
+            className="text-xs font-bold text-fuchsia-400 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 disabled:cursor-not-allowed disabled:text-zinc-500 disabled:no-underline"
+          >
+            {resending
+              ? 'Sending new code…'
+              : cooldown > 0
+                ? `Resend code in ${cooldown}s`
+                : 'Resend code'}
+          </button>
+          <button
+            type="button"
+            onClick={resetSignup}
+            className="text-xs font-semibold text-zinc-400 transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
+          >
+            Use a different email
+          </button>
+        </div>
+
+        <p className="mt-6 text-center text-xs text-zinc-500">
+          Already verified?{' '}
+          <button
+            type="button"
+            onClick={() => onSwitchModal('login')}
+            className={`text-xs ${linkButtonClass}`}
+          >
+            Log in
+          </button>
+        </p>
       </div>
     );
   }

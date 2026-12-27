@@ -5,6 +5,7 @@ export function sendJson(res, status, body, headers = {}) {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   for (const [name, value] of Object.entries(headers)) {
     res.setHeader(name, value);
   }

@@ -990,6 +990,8 @@ function App() {
         syncState={cloud.syncState}
         onLogin={cloud.login}
         onSignup={cloud.signup}
+        onVerifyOtp={cloud.verifyOtp}
+        onResendOtp={cloud.resendOtp}
         onRecover={cloud.recover}
         onUpdatePassword={cloud.updatePassword}
         onLogout={handleLogout}

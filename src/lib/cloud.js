@@ -150,9 +150,56 @@ export async function signupAccount({ fullName, email, password }, { fetchImpl }
     return { ok: false, error: 'Account service returned an unexpected response.', status: result.status };
   }
   if (!user) {
-    return { ok: true, user: null, requiresEmailConfirmation: Boolean(result.data.requiresEmailConfirmation) };
+    return {
+      ok: true,
+      user: null,
+      requiresEmailConfirmation: Boolean(result.data.requiresEmailConfirmation),
+    };
   }
   return { ok: true, user, requiresEmailConfirmation: false };
+}
+
+export async function verifySignupOtp({ email, token }, { fetchImpl } = {}) {
+  const result = await requestJson('/api/auth/verify-otp', {
+    method: 'POST',
+    body: { email, token },
+    fetchImpl,
+  });
+  if (!result.ok) {
+    return {
+      ok: false,
+      error: errorMessage(result, 'That verification code is invalid or expired. Request a new code.'),
+      status: result.status,
+      code: typeof result.data?.error?.code === 'string' ? result.data.error.code : '',
+    };
+  }
+  const user = sanitizeCloudUser(result.data?.user);
+  if (result.data?.configured !== true || !user) {
+    return { ok: false, error: 'Account service returned an unexpected response.', status: result.status };
+  }
+  return { ok: true, user };
+}
+
+export async function resendSignupOtp({ email }, { fetchImpl } = {}) {
+  const result = await requestJson('/api/auth/resend-otp', {
+    method: 'POST',
+    body: { email },
+    fetchImpl,
+  });
+  if (!result.ok) {
+    return {
+      ok: false,
+      error: errorMessage(result, 'Could not send a new verification code. Please try again.'),
+      status: result.status,
+    };
+  }
+  return {
+    ok: true,
+    message:
+      typeof result.data?.message === 'string'
+        ? result.data.message
+        : 'If this email is awaiting verification, a new 6-digit code has been sent.',
+  };
 }
 
 export async function logoutAccount({ fetchImpl } = {}) {

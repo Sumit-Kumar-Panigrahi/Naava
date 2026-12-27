@@ -1,0 +1,14 @@
+NAAVA — Beyond the Sound
+
+EMAIL VERIFICATION
+
+To complete your account registration, enter the verification code below.
+
+VERIFICATION CODE
+{{ .Token }}
+
+Enter this code in NAAVA to verify your email address. This code expires in 10 minutes.
+
+Security warning: Never share this code with anyone. NAAVA will never ask you for it. If you did not create a NAAVA account, you can ignore this email.
+
+This is an automated message from NAAVA Account Services. Please do not reply to this email.

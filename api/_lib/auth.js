@@ -67,6 +67,12 @@ function parsePassword(value, { minLength = 8 } = {}) {
   return value;
 }
 
+function parseOtp(value) {
+  if (typeof value !== 'string') return '';
+  const token = value.trim();
+  return /^\d{6}$/.test(token) ? token : '';
+}
+
 function parseFullName(value) {
   if (typeof value !== 'string') return '';
   if (hasControlCharacters(value)) return '';
@@ -152,6 +158,46 @@ function signupFailure(res, result) {
   sendError(res, 400, 'INVALID_SIGNUP', 'Could not create an account with those details.');
 }
 
+function verifyOtpFailure(res, result) {
+  if (result.networkError) {
+    sendError(res, 502, 'AUTH_UNAVAILABLE', 'Account service is temporarily unavailable. Please try again.');
+    return;
+  }
+  if (result.status === 429) {
+    sendError(res, 429, 'RATE_LIMITED', 'Too many attempts. Please wait and try again.');
+    return;
+  }
+  if (result.status >= 500) {
+    sendError(res, 502, 'AUTH_UNAVAILABLE', 'Account service is temporarily unavailable. Please try again.');
+    return;
+  }
+  const text = responseText(result.data);
+  const errorCode =
+    typeof result.data?.error_code === 'string'
+      ? result.data.error_code.toLowerCase()
+      : typeof result.data?.code === 'string'
+        ? result.data.code.toLowerCase()
+        : '';
+  if (
+    errorCode.includes('already') ||
+    (text.includes('already') &&
+      (text.includes('used') || text.includes('verified') || text.includes('confirmed')))
+  ) {
+    sendError(
+      res,
+      410,
+      'OTP_ALREADY_USED',
+      'This verification code has already been used. Request a new code if you still need access.',
+    );
+    return;
+  }
+  if (errorCode.includes('expired') || text.includes('expired') || text.includes('otp_expired')) {
+    sendError(res, 410, 'OTP_EXPIRED', 'This verification code has expired. Request a new code.');
+    return;
+  }
+  sendError(res, 400, 'INVALID_OTP', 'That verification code is incorrect. Check the code and try again.');
+}
+
 export function createAuthHandlers(options = {}) {
   const env = options.env || process.env;
   const fetchImpl = options.fetchImpl || globalThis.fetch;
@@ -165,6 +211,18 @@ export function createAuthHandlers(options = {}) {
       ? options.rateLimitWindowMs
       : DEFAULT_RATE_LIMIT_WINDOW_MS,
     max: Number.isFinite(options.rateLimitMax) ? options.rateLimitMax : DEFAULT_RATE_LIMIT_MAX,
+    now,
+  });
+  const resendEmailLimiter = createRateLimiter({
+    windowMs: Number.isFinite(options.resendCooldownMs) ? options.resendCooldownMs : 60 * 1000,
+    max: 1,
+    now,
+  });
+  const resendIpLimiter = createRateLimiter({
+    windowMs: Number.isFinite(options.resendRateLimitWindowMs)
+      ? options.resendRateLimitWindowMs
+      : 15 * 60 * 1000,
+    max: Number.isFinite(options.resendRateLimitMax) ? options.resendRateLimitMax : 5,
     now,
   });
 
@@ -367,6 +425,15 @@ export function createAuthHandlers(options = {}) {
       const rawUser = payload.user || nestedSession?.user || (typeof payload.id === 'string' ? payload : null);
       const user = sanitizeUser(rawUser);
 
+      // Supabase may return an obfuscated user with no identities for an
+      // existing email when email confirmation is enabled. Treat that as a
+      // duplicate instead of claiming a fresh verification email was sent.
+      if (Array.isArray(rawUser?.identities) && rawUser.identities.length === 0) {
+        logger.warn('auth_signup_duplicate', { status: result.status });
+        sendError(res, 409, 'EMAIL_IN_USE', 'An account with this email already exists. Try logging in.');
+        return;
+      }
+
       if (sessionData) {
         if (!user) {
           logger.warn('auth_signup_invalid_response', { status: result.status });
@@ -389,6 +456,8 @@ export function createAuthHandlers(options = {}) {
         return;
       }
 
+      // Start the resend cooldown at the same time the first OTP is issued.
+      resendEmailLimiter.consume(email);
       sendJson(
         res,
         200,
@@ -397,6 +466,151 @@ export function createAuthHandlers(options = {}) {
       );
     } catch {
       logger.error('auth_signup_error');
+      if (!res.headersSent) {
+        sendError(res, 500, 'INTERNAL_ERROR', 'An unexpected server error occurred.');
+      }
+    }
+  }
+
+  async function verifyOtp(req, res) {
+    try {
+      if (!preflight(req, res, { method: 'POST' })) return;
+      const config = getSupabaseConfig(env);
+      if (!config.configured) {
+        sendError(res, 503, 'CONFIGURATION_ERROR', 'Accounts are not configured on this server.');
+        return;
+      }
+      const body = await readBody(req, res);
+      if (!body) return;
+      if (!hasOnlyKeys(body, ['email', 'token'])) {
+        sendError(res, 400, 'INVALID_BODY', 'Only email and token are accepted.');
+        return;
+      }
+      const email = parseEmail(body.email);
+      if (!email) {
+        sendError(res, 400, 'INVALID_EMAIL', 'Enter a valid email address.');
+        return;
+      }
+      const token = parseOtp(body.token);
+      if (!token) {
+        sendError(res, 400, 'INVALID_OTP', 'Enter the 6-digit verification code from your email.');
+        return;
+      }
+      if (!enforceRateLimit(req, res, 'verify-otp')) return;
+
+      const result = await supabaseFetchJson({
+        config,
+        path: '/auth/v1/verify',
+        method: 'POST',
+        body: { type: 'signup', email, token },
+        fetchImpl,
+        timeoutMs,
+      });
+      if (!result.ok) {
+        logger.warn('auth_verify_otp_failed', { status: result.status });
+        verifyOtpFailure(res, result);
+        return;
+      }
+
+      const payload = result.data && typeof result.data === 'object' ? result.data : {};
+      const user = sanitizeUser(payload.user || (typeof payload.id === 'string' ? payload : null));
+      if (
+        !user ||
+        !isTokenLike(payload.access_token) ||
+        !isTokenLike(payload.refresh_token)
+      ) {
+        logger.warn('auth_verify_otp_invalid_response', { status: result.status });
+        sendError(res, 502, 'INVALID_AUTH_RESPONSE', 'Account service returned an unexpected response.');
+        return;
+      }
+
+      const cookies = createSessionCookies(req, payload);
+      sendJson(
+        res,
+        200,
+        { configured: true, user },
+        { 'Cache-Control': 'no-store', 'Set-Cookie': cookies },
+      );
+    } catch {
+      logger.error('auth_verify_otp_error');
+      if (!res.headersSent) {
+        sendError(res, 500, 'INTERNAL_ERROR', 'An unexpected server error occurred.');
+      }
+    }
+  }
+
+  async function resendOtp(req, res) {
+    try {
+      if (!preflight(req, res, { method: 'POST' })) return;
+      const config = getSupabaseConfig(env);
+      if (!config.configured) {
+        sendError(res, 503, 'CONFIGURATION_ERROR', 'Accounts are not configured on this server.');
+        return;
+      }
+      const body = await readBody(req, res);
+      if (!body) return;
+      if (!hasOnlyKeys(body, ['email'])) {
+        sendError(res, 400, 'INVALID_BODY', 'Only email is accepted.');
+        return;
+      }
+      const email = parseEmail(body.email);
+      if (!email) {
+        sendError(res, 400, 'INVALID_EMAIL', 'Enter a valid email address.');
+        return;
+      }
+
+      const ipLimit = resendIpLimiter.consume(getClientIp(req));
+      if (!ipLimit.allowed) {
+        sendError(res, 429, 'RATE_LIMITED', 'Too many verification code requests. Please wait and try again.', {
+          'Retry-After': String(ipLimit.retryAfter),
+        });
+        return;
+      }
+      const emailLimit = resendEmailLimiter.consume(email);
+      if (!emailLimit.allowed) {
+        sendError(
+          res,
+          429,
+          'RATE_LIMITED',
+          `Please wait ${emailLimit.retryAfter} seconds before requesting another verification code.`,
+          { 'Retry-After': String(emailLimit.retryAfter) },
+        );
+        return;
+      }
+
+      const result = await supabaseFetchJson({
+        config,
+        path: '/auth/v1/resend',
+        method: 'POST',
+        body: { type: 'signup', email },
+        fetchImpl,
+        timeoutMs,
+      });
+      if (result.networkError || result.status >= 500) {
+        logger.warn('auth_resend_otp_failed', { status: result.status });
+        sendError(res, 502, 'AUTH_UNAVAILABLE', 'Account service is temporarily unavailable. Please try again.');
+        return;
+      }
+      if (result.status === 429) {
+        sendError(res, 429, 'RATE_LIMITED', 'Too many verification code requests. Please wait and try again.');
+        return;
+      }
+      if (!result.ok) {
+        logger.warn('auth_resend_otp_upstream_ignored', { status: result.status });
+      }
+
+      // Generic response avoids revealing whether an account exists or is already verified.
+      sendJson(
+        res,
+        200,
+        {
+          configured: true,
+          message: 'If this email is awaiting verification, a new 6-digit code has been sent.',
+        },
+        { 'Cache-Control': 'no-store' },
+      );
+    } catch {
+      logger.error('auth_resend_otp_error');
       if (!res.headersSent) {
         sendError(res, 500, 'INTERNAL_ERROR', 'An unexpected server error occurred.');
       }
@@ -649,5 +863,5 @@ export function createAuthHandlers(options = {}) {
     }
   }
 
-  return { session, login, signup, logout, recover, password, callback };
+  return { session, login, signup, verifyOtp, resendOtp, logout, recover, password, callback };
 }

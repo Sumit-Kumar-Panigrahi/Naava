@@ -9,8 +9,10 @@ import {
   parseAuthCallbackHash,
   pushCloudLibrary,
   recoverAccount,
+  resendSignupOtp,
   signupAccount,
   updateAccountPassword,
+  verifySignupOtp,
 } from '../lib/cloud.js';
 
 const SYNC_DEBOUNCE_MS = 900;
@@ -243,6 +245,15 @@ export function useCloudAccount({ library, replaceLibrary, onRecovery } = {}) {
     return result;
   }, [activateUser, clearNotice]);
 
+  const verifyOtp = useCallback(async (details) => {
+    const result = await verifySignupOtp(details);
+    if (!result.ok) return result;
+    activateUser(result.user);
+    return result;
+  }, [activateUser]);
+
+  const resendOtp = useCallback(async ({ email }) => resendSignupOtp({ email }), []);
+
   const logout = useCallback(async () => {
     const result = await logoutAccount();
     if (!result.ok) return result;
@@ -365,6 +376,8 @@ export function useCloudAccount({ library, replaceLibrary, onRecovery } = {}) {
     clearNotice,
     login,
     signup,
+    verifyOtp,
+    resendOtp,
     logout,
     recover,
     updatePassword,

@@ -13,7 +13,9 @@ Browser (React, no Supabase SDK, no keys)
 Naava API routes (Vercel serverless functions; Vite dev middleware locally)
   ├── /api/auth/session   GET    current user (validates / refreshes tokens)
   ├── /api/auth/login     POST   email + password -> Supabase Auth
-  ├── /api/auth/signup    POST   create account
+  ├── /api/auth/signup    POST   create account (sends signup OTP when confirmation is enabled)
+  ├── /api/auth/verify-otp POST  verify the 6-digit signup OTP -> Supabase session cookies
+  ├── /api/auth/resend-otp POST  resend the signup OTP (server-side cooldown + IP limit)
   ├── /api/auth/logout    POST   revoke session + clear cookies
   ├── /api/auth/recover   POST   send password reset email
   ├── /api/auth/password  POST   update password for authenticated session
@@ -45,18 +47,19 @@ Add these to `.env.local` for local development, and to Vercel's Environment Var
 | `YOUTUBE_API_KEY` | For discovery | Existing server-only YouTube Data API key. |
 | `SUPABASE_URL` | For accounts/sync | Supabase project URL (`https://<project-ref>.supabase.co`; `http://localhost:...` is accepted for local Supabase). |
 | `SUPABASE_ANON_KEY` | For accounts/sync | Supabase anon/public API key. Used only by server routes to call Auth/PostgREST with the signed-in user's JWT. |
-| `APP_ORIGIN` | Recommended | Public origin used in confirmation and password-reset redirect URLs (for example `http://localhost:5173` or your production origin). Must match Supabase redirect allowlist. |
+| `APP_ORIGIN` | Recommended | Public origin used for Supabase auth redirects such as password reset (for example `http://localhost:5173` or your production origin). Must match Supabase redirect allowlist. |
 
 If `SUPABASE_URL` or `SUPABASE_ANON_KEY` is missing or invalid, `/api/auth/session` returns `{ "configured": false, "user": null }`, `/api/auth/*` signup/login/recover return `503 CONFIGURATION_ERROR`, `/api/sync` returns `503 CONFIGURATION_ERROR`, and the UI stays in local mode with its existing placeholders.
 
 ## Authentication flow
 
 1. **Boot / session check:** on load the client calls `GET /api/auth/session`. If configured, the server reads the HttpOnly `naava_at` (access) and `naava_rt` (refresh) cookies, validates the access token with Supabase `/auth/v1/user`, and refreshes via `/auth/v1/token?grant_type=refresh_token` when needed. Refreshed tokens are written back as HttpOnly cookies. Tokens never appear in JSON responses or browser storage.
-2. **Sign up:** `POST /api/auth/signup` with `{ fullName, email, password }`. Password must be 8–128 characters. If Supabase returns a session (email confirmation disabled), cookies are set and the user is logged in. If email confirmation is required, the response is `{ configured: true, user: null, requiresEmailConfirmation: true }` and the modal explains to confirm the email before logging in.
-3. **Log in:** `POST /api/auth/login` with `{ email, password }`; success sets HttpOnly cookies and returns only `{ id, email, displayName }`. Errors are mapped to safe messages (`INVALID_CREDENTIALS`, `EMAIL_NOT_CONFIRMED`, `RATE_LIMITED`, `AUTH_UNAVAILABLE`, ...).
-4. **Log out:** `POST /api/auth/logout` calls Supabase logout for the current access token, clears cookies, and the client returns to logged-out local mode **without deleting the local library**.
-5. **Password reset:** `POST /api/auth/recover` with `{ email }` sends a Supabase recovery email using `APP_ORIGIN` as `redirect_to`. The response is always generic (does not reveal whether an account exists). The email link returns to the app with Supabase tokens in the URL fragment (`#access_token=...&refresh_token=...&type=recovery`). The client immediately clears the fragment, exchanges the tokens at `POST /api/auth/callback` (verified against Supabase `/auth/v1/user`), sets session cookies, and opens the "Set a New Password" form. `POST /api/auth/password` updates the password for the authenticated session.
-6. **Email confirmation / signup links:** the same callback exchange handles links returning to `APP_ORIGIN` with tokens in the fragment; the client clears the fragment and establishes the session.
+2. **Sign up:** `POST /api/auth/signup` with `{ fullName, email, password }`. Password must be 8–128 characters. If Supabase returns a session (email confirmation disabled), cookies are set and the user is logged in. If email confirmation is required, the response is `{ configured: true, user: null, requiresEmailConfirmation: true }` and Supabase emails a 6-digit signup OTP. Duplicate emails are rejected with `EMAIL_IN_USE` (including Supabase's obfuscated `identities: []` response).
+3. **Verify signup OTP:** the modal collects the 6-digit code and posts `{ email, token }` to `POST /api/auth/verify-otp`. The server calls Supabase `/auth/v1/verify` with `{ type: "signup", email, token }`, then sets the existing HttpOnly session cookies and returns the sanitized user. Invalid, expired (410 `OTP_EXPIRED`), and already-used (410 `OTP_ALREADY_USED`) codes are mapped to safe messages. `POST /api/auth/resend-otp` calls Supabase `/auth/v1/resend` with `{ type: "signup", email }`, always returns a generic response for account privacy, and enforces a 60-second per-email cooldown plus a per-IP limit (5 per 15 minutes).
+4. **Log in:** `POST /api/auth/login` with `{ email, password }`; success sets HttpOnly cookies and returns only `{ id, email, displayName }`. Errors are mapped to safe messages (`INVALID_CREDENTIALS`, `EMAIL_NOT_CONFIRMED`, `RATE_LIMITED`, `AUTH_UNAVAILABLE`, ...).
+5. **Log out:** `POST /api/auth/logout` calls Supabase logout for the current access token, clears cookies, and the client returns to logged-out local mode **without deleting the local library**.
+6. **Password reset:** `POST /api/auth/recover` with `{ email }` sends a Supabase recovery email using `APP_ORIGIN` as `redirect_to`. The response is always generic (does not reveal whether an account exists). The email link returns to the app with Supabase tokens in the URL fragment (`#access_token=...&refresh_token=...&type=recovery`). The client immediately clears the fragment, exchanges the tokens at `POST /api/auth/callback` (verified against Supabase `/auth/v1/user`), sets session cookies, and opens the "Set a New Password" form. `POST /api/auth/password` updates the password for the authenticated session.
+7. **Auth callback links:** the callback exchange still handles any Supabase link that returns to `APP_ORIGIN` with tokens in the fragment; the client clears the fragment and establishes the session. Signup itself uses the 6-digit OTP flow above instead of a confirmation link.
 
 Cookie/session properties:
 
@@ -67,8 +70,8 @@ Cookie/session properties:
 ### Supabase Auth settings
 
 - Enable the Email provider in Authentication settings.
-- Set **Site URL** to your app origin and add it (plus local dev origin if used) to **Redirect URLs**.
-- Choose whether email confirmation is required. Both paths are handled, but confirmation requires a working email sender in Supabase.
+- Set **Site URL** to `https://naava-eta.vercel.app` (or the verified custom origin) and add it (plus local dev origin if used) to **Redirect URLs**.
+- Enable **Confirm email** for the OTP flow, set the email OTP length to **6**, and use the templates in `supabase/email-templates/` as described in **[phase8-branding-seo-auth.md](phase8-branding-seo-auth.md)**.
 - No social OAuth providers, magic-link request UI, MFA, or account deletion are implemented.
 
 ## Database schema and RLS
@@ -129,7 +132,7 @@ The browser (`mergeLibraries` in `src/lib/library.js`) and SQL (`sync_library`) 
 5. Run `npm install` (if needed), `npm run dev`, and open `http://localhost:5173`.
 6. Verify manually:
    - With Supabase vars removed: Login/Sign Up/Forgot still show the exact disabled "Coming soon" placeholders; local likes/playlists/recent still work.
-   - With Supabase vars set: Sign up (confirm email if enabled), log in, see your name and sync status in the header, like a song/create a playlist, wait for "Synced".
+   - With Supabase vars set: Sign up, enter the 6-digit email OTP sent by Supabase (confirm email enabled), then see your name and sync status in the header, like a song/create a playlist, wait for "Synced". Also test resend cooldown and an invalid code.
    - Sign in with a second account in a private window: it must see only its own library (RLS isolation).
    - Log in as the same account on a second browser/device: local data merges without duplicates; deleting a like/playlist propagates after sync.
    - Stop network / return 500 from sync (e.g., temporarily break the env or use devtools offline): UI shows Sync failed + Retry; local data remains; restore and retry succeeds.
@@ -140,12 +143,13 @@ The browser (`mergeLibraries` in `src/lib/library.js`) and SQL (`sync_library`) 
 ## Automated tests
 
 - `tests/phase6.test.mjs` covers server config validation, unconfigured session/auth/sync behavior, signup/login/session/refresh/logout/recover/password/callback handlers with mocked Supabase fetch, cookie flags, origin/content-type/rate-limit/body-limit checks, token non-exposure, sync validation/error mapping, client API wrappers and fallback-to-unconfigured behavior, callback hash parsing, merge/tombstone/idempotency rules, and static schema/RLS/secret-placement assertions.
+- `tests/phase8.test.mjs` covers the signup OTP verify/resend handlers (success, invalid, expired, already-used, cooldown, rate limits, duplicate signup, cookie flags, token non-exposure), client OTP helpers, exact SEO/social metadata, logo/icon dimensions, sitemap/robots/manifest, email templates, and browser-storage secrecy assertions.
 - The temporary configured-mode browser suite mounts the real auth/sync handlers behind an in-memory fake Supabase and verifies signed-out form validation, signup email-confirmation state, login with local→cloud merge, HttpOnly cookie handling, pending→synced edits, failed-sync Retry recovery, logout preservation, recovery callback/password update, session expiry with re-login migration without duplicates, and a 320px mobile account drawer. The separate unconfigured UI suite verifies the existing disabled "Coming soon" placeholders and local-only flows.
 - Run `npm test`, `npm run lint`, `npm run build`, and scan `src/`, `api/`, `dist/` for secrets or `VITE_` API keys.
 
 ## Known limitations
 
-- Live Supabase verification (real signup, confirmation email, reset email, Postgres RPC execution, two-account RLS isolation) is **pending** until Supabase project credentials are configured; all Phase 6 verification so far uses mocked upstream responses and static SQL/RLS checks.
+- Live Supabase verification (real signup, signup OTP delivery/verification/resend email, reset email, Postgres RPC execution, two-account RLS isolation) is **pending** until Supabase project credentials and email delivery are configured and tested; all verification so far uses mocked upstream responses and static checks.
 - No OAuth/social login, magic-link UI, MFA, account deletion, email change, or admin UI.
 - Password recovery relies on Supabase returning tokens in the redirect URL fragment (implicit flow) so the client can POST them to `/api/auth/callback`; ensure your email templates/redirect configuration use that flow. Sites that require PKCE code exchange would need an additional exchange endpoint.
 - Rate limiting is in-memory per serverless instance and best-effort; use Supabase's built-in rate limits/edge controls for strict global limits.

@@ -1,4 +1,4 @@
-import { Heart, History, Home, LayoutGrid, ListMusic, Music, Radio, Sparkles, TrendingUp } from 'lucide-react';
+import { Heart, History, Home, LayoutGrid, ListMusic, Radio, Sparkles, TrendingUp } from 'lucide-react';
 import { syncStatusLabel } from '../lib/cloud.js';
 
 const NAV_ITEMS = [
@@ -52,18 +52,14 @@ export default function Sidebar({
       }`}
     >
       <div className="flex h-full flex-col overflow-y-auto px-4 py-6">
-        <div className="mb-10 ml-12 flex items-center gap-3 px-2 lg:ml-0">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-tr from-fuchsia-600 to-violet-600">
-            <Music className="h-4.5 w-4.5 text-white" aria-hidden="true" />
-          </div>
-          <div className="min-w-0">
-            <span className="block truncate text-xl font-black leading-none tracking-tight text-white">
-              NAA<span className="text-fuchsia-500">VA</span>
-            </span>
-            <span className="mt-1 block truncate text-[9px] font-semibold uppercase tracking-[0.2em] text-zinc-500">
-              Beyond the Sound
-            </span>
-          </div>
+        <div className="mb-10 ml-12 pr-2 lg:ml-0">
+          <img
+            src="/brand/naava-logo-full.webp"
+            alt="NAAVA — Beyond the Sound"
+            width="1000"
+            height="351"
+            className="h-auto w-full max-w-[200px] select-none"
+          />
         </div>
 
         <nav className="mb-8 space-y-1" aria-label="Main">
