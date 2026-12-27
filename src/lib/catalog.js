@@ -1,4 +1,4 @@
-import { decodeHtmlEntities, isValidVideoId } from './format.js';
+import { decodeHtmlEntities, isValidChannelId, isValidVideoId } from './format.js';
 
 const ALLOWED_ORDERS = new Set(['relevance', 'viewCount', 'date']);
 const ALLOWED_RECENCIES = new Set(['any', 'week', 'month', 'year']);
@@ -45,6 +45,7 @@ function normalizeCatalogItem(item) {
     videoId: item.videoId,
     title,
     channel,
+    channelId: isValidChannelId(item.channelId) ? item.channelId : null,
     thumbnail,
     durationSeconds,
     publishedAt,

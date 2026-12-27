@@ -1,4 +1,5 @@
 const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
+const CHANNEL_ID_PATTERN = /^UC[A-Za-z0-9_-]{22}$/;
 const HTML_ENTITY_MAP = {
   amp: '&',
   lt: '<',
@@ -12,6 +13,10 @@ let entityTextarea = null;
 
 export function isValidVideoId(videoId) {
   return typeof videoId === 'string' && VIDEO_ID_PATTERN.test(videoId);
+}
+
+export function isValidChannelId(channelId) {
+  return typeof channelId === 'string' && CHANNEL_ID_PATTERN.test(channelId);
 }
 
 export function decodeHtmlEntities(value) {

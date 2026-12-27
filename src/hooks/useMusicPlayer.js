@@ -380,6 +380,28 @@ export function useMusicPlayer() {
     startVideo(song.videoId);
   };
 
+  const playCollection = (songs) => {
+    const nextQueue = dedupeSongs(Array.isArray(songs) ? songs : []);
+    if (!nextQueue.length) return;
+    setQueue(nextQueue);
+    setCurrentIndex(0);
+    setShuffle(false);
+    setShuffleOrder([]);
+    startVideo(nextQueue[0].videoId);
+  };
+
+  const playShuffled = (songs) => {
+    const nextQueue = dedupeSongs(Array.isArray(songs) ? songs : []);
+    if (!nextQueue.length) return;
+    const order = createShuffleOrder(nextQueue, -1);
+    const firstIndex = Math.max(0, nextQueue.findIndex((item) => item.videoId === order[0]));
+    setQueue(nextQueue);
+    setCurrentIndex(firstIndex);
+    setShuffle(true);
+    setShuffleOrder(order);
+    startVideo(nextQueue[firstIndex].videoId);
+  };
+
   const playAtIndex = (index) => {
     if (index < 0 || index >= queue.length) return;
     const song = queue[index];
@@ -662,6 +684,8 @@ export function useMusicPlayer() {
     muted: muted || volume === 0,
     playbackError,
     playFromPlaylist,
+    playCollection,
+    playShuffled,
     playAtIndex,
     togglePlay,
     pause,

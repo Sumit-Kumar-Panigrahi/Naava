@@ -1,14 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
-import { Menu, Trash2, X } from 'lucide-react';
+import { Menu, Play, Shuffle, Trash2, X } from 'lucide-react';
 import AccountModals from './components/AccountModals.jsx';
+import AddToPlaylistModal from './components/AddToPlaylistModal.jsx';
+import ArtistPage from './components/ArtistPage.jsx';
+import CinematicIntro from './components/CinematicIntro.jsx';
+import CollectionPage from './components/CollectionPage.jsx';
 import { DiscoverCategories, FilterTabs } from './components/CategoryBrowser.jsx';
+import DiscoverHero from './components/DiscoverHero.jsx';
+import Footer from './components/Footer.jsx';
 import Player from './components/Player.jsx';
+import PlaylistDetail from './components/PlaylistDetail.jsx';
+import PlaylistFormModal from './components/PlaylistFormModal.jsx';
+import PlaylistsView from './components/PlaylistsView.jsx';
 import QueuePanel from './components/QueuePanel.jsx';
 import ResultsGrid from './components/ResultsGrid.jsx';
+import { SearchChannelsPanel, SearchCollectionsPanel } from './components/SearchInsights.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import TopBar from './components/TopBar.jsx';
 import { useCatalog } from './hooks/useCatalog.js';
+import { useCloudAccount } from './hooks/useCloudAccount.js';
+import { useLibrary } from './hooks/useLibrary.js';
 import { useMusicPlayer } from './hooks/useMusicPlayer.js';
+import { decodeHtmlEntities, isValidChannelId } from './lib/format.js';
 import {
   CHART_CATEGORIES,
   DISCOVER_CATEGORIES,
@@ -16,6 +29,9 @@ import {
   TRENDING_FILTERS,
   findById,
 } from './lib/discovery.js';
+import { buildRelatedSearches, deriveSearchChannels } from './lib/searchExperience.js';
+
+const nowMs = () => Date.now();
 
 function readStoredJson(key, fallback, validator) {
   try {
@@ -26,26 +42,6 @@ function readStoredJson(key, fallback, validator) {
   } catch {
     return fallback;
   }
-}
-
-function sanitizeRecentSongs(value) {
-  if (!Array.isArray(value)) return [];
-  const seen = new Set();
-  const songs = [];
-  for (const song of value) {
-    if (
-      !song ||
-      typeof song.videoId !== 'string' ||
-      typeof song.title !== 'string' ||
-      seen.has(song.videoId)
-    ) {
-      continue;
-    }
-    seen.add(song.videoId);
-    songs.push(song);
-    if (songs.length >= 50) break;
-  }
-  return songs;
 }
 
 function App() {
@@ -63,17 +59,24 @@ function App() {
   const [isMiniVisible, setIsMiniVisible] = useState(true);
   const [activeModal, setActiveModal] = useState(null);
   const [toast, setToast] = useState('');
+  const [detailStack, setDetailStack] = useState([]);
+  const [playlistForm, setPlaylistForm] = useState(null);
+  const [addToPlaylistSong, setAddToPlaylistSong] = useState(null);
+  const [searchTab, setSearchTab] = useState('tracks');
 
-  const [likedSongs, setLikedSongs] = useState(() =>
-    readStoredJson(
-      'rhythmflow_liked',
-      {},
-      (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value),
-    ),
-  );
-  const [recentlyPlayed, setRecentlyPlayed] = useState(() =>
-    sanitizeRecentSongs(readStoredJson('rhythmflow_recent', [], Array.isArray)),
-  );
+  const library = useLibrary();
+  const {
+    likedSongs,
+    likedSongList,
+    recentlyPlayed,
+    playlists,
+    recordRecent,
+  } = library;
+  const cloud = useCloudAccount({
+    library: library.library,
+    replaceLibrary: library.replaceLibrary,
+    onRecovery: () => setActiveModal('forgot'),
+  });
   const [searchHistory, setSearchHistory] = useState(() =>
     readStoredJson(
       'rhythmflow_search_history',
@@ -88,6 +91,13 @@ function App() {
 
   const player = useMusicPlayer();
   const currentPlaybackSong = player.currentSong;
+  const detailView = detailStack.length > 0 ? detailStack[detailStack.length - 1] : null;
+  const activePlaylist = detailView?.type === 'playlist'
+    ? library.getPlaylist(detailView.id)
+    : null;
+  const editingPlaylist = playlistForm?.playlistId
+    ? library.getPlaylist(playlistForm.playlistId)
+    : null;
 
   const discoverCategory = findById(DISCOVER_CATEGORIES, discoverCategoryId);
   const trendingFilter = findById(TRENDING_FILTERS, trendingFilterId);
@@ -146,38 +156,9 @@ function App() {
   });
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem('rhythmflow_liked', JSON.stringify(likedSongs));
-    } catch {
-      // Ignore storage failures in restricted browsing contexts.
-    }
-  }, [likedSongs]);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem('rhythmflow_recent', JSON.stringify(recentlyPlayed));
-    } catch {
-      // Ignore storage failures in restricted browsing contexts.
-    }
-  }, [recentlyPlayed]);
-
-  useEffect(() => {
-    if (!currentPlaybackSong?.videoId) return undefined;
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (cancelled) return;
-      setRecentlyPlayed((previous) => {
-        if (previous[0]?.videoId === currentPlaybackSong.videoId) return previous;
-        return [
-          currentPlaybackSong,
-          ...previous.filter((song) => song.videoId !== currentPlaybackSong.videoId),
-        ].slice(0, 50);
-      });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [currentPlaybackSong]);
+    if (!currentPlaybackSong?.videoId) return;
+    recordRecent(currentPlaybackSong);
+  }, [currentPlaybackSong, recordRecent]);
 
   useEffect(() => {
     try {
@@ -200,14 +181,101 @@ function App() {
     }, 2400);
   };
 
+  const handleLogout = async () => {
+    const result = await cloud.logout();
+    if (result?.ok) {
+      setActiveModal(null);
+      showToast('Logged out');
+    } else {
+      showToast(result?.error || 'Could not log out');
+    }
+    return result;
+  };
+
   const scrollMainToTop = () => {
     mainRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleNavigate = (category) => {
     setActiveCategory(category);
+    setDetailStack([]);
     setIsSidebarOpen(false);
     scrollMainToTop();
+  };
+
+  const pushDetail = (view) => {
+    setDetailStack((previous) => {
+      const last = previous[previous.length - 1];
+      if (last) {
+        if (
+          view.type === 'artist' &&
+          last.type === 'artist' &&
+          ((view.channelId && last.channelId && view.channelId === last.channelId) ||
+            (!view.channelId && !last.channelId && view.name.toLowerCase() === last.name.toLowerCase()))
+        ) {
+          return previous;
+        }
+        if (
+          view.type === 'collection' &&
+          last.type === 'collection' &&
+          view.channelId === last.channelId &&
+          view.name === last.name &&
+          view.collectionId === last.collectionId
+        ) {
+          return previous;
+        }
+      }
+      return [...previous, view];
+    });
+    setIsSidebarOpen(false);
+    scrollMainToTop();
+  };
+
+  const popDetail = () => {
+    setDetailStack((previous) => previous.slice(0, -1));
+    scrollMainToTop();
+  };
+
+  const handleOpenPlaylist = (playlistId) => {
+    if (!library.getPlaylist(playlistId)) return;
+    setActiveCategory('Playlists');
+    pushDetail({ type: 'playlist', id: playlistId });
+  };
+
+  const handleOpenArtist = (target) => {
+    const channelId = isValidChannelId(target?.channelId) ? target.channelId : '';
+    const rawName = typeof target?.name === 'string'
+      ? target.name
+      : typeof target?.channel === 'string'
+        ? target.channel
+        : '';
+    const name = decodeHtmlEntities(rawName).trim().slice(0, 100);
+    if (!channelId && !name) {
+      showToast('Artist channel unavailable');
+      return;
+    }
+    pushDetail({ type: 'artist', channelId, name });
+  };
+
+  const handleOpenCollection = (target) => {
+    const channelId = isValidChannelId(target?.channelId) ? target.channelId : '';
+    const name = decodeHtmlEntities(typeof target?.name === 'string' ? target.name : '')
+      .trim()
+      .slice(0, 100);
+    const collectionId =
+      typeof target?.collectionId === 'string' && /^[A-Za-z0-9:_-]{1,80}$/.test(target.collectionId)
+        ? target.collectionId
+        : 'uploads';
+    if (!channelId && !name) {
+      showToast('Collection source unavailable');
+      return;
+    }
+    pushDetail({ type: 'collection', channelId, name, collectionId });
+  };
+
+  const handleClearSearchHistory = () => {
+    setSearchHistory([]);
+    showToast('Search history cleared');
   };
 
   const handleDiscoverSelect = (categoryId) => {
@@ -234,7 +302,7 @@ function App() {
     const trimmed = typeof rawSearch === 'string' ? rawSearch.trim() : '';
     if (!trimmed) return;
 
-    const now = Date.now();
+    const now = nowMs();
     const normalized = trimmed.toLowerCase();
     const lastSearch = lastSearchRef.current;
     if (lastSearch.query === normalized && now - lastSearch.timestamp < 600) {
@@ -248,6 +316,10 @@ function App() {
       ...previous.filter((item) => item.toLowerCase() !== normalized),
     ].slice(0, 10));
     setIsSidebarOpen(false);
+    setDetailStack([]);
+    if (activeCategory !== 'Search Results' || submittedSearch.toLowerCase() !== normalized) {
+      setSearchTab('tracks');
+    }
 
     if (activeCategory === 'Search Results' && submittedSearch.toLowerCase() === normalized) {
       catalog.retry();
@@ -270,6 +342,18 @@ function App() {
       return;
     }
     player.playFromPlaylist(song, playlist);
+  };
+
+  const handlePlayCollection = (songs) => {
+    if (!Array.isArray(songs) || songs.length === 0) return;
+    setIsMiniVisible(true);
+    player.playCollection(songs);
+  };
+
+  const handleShuffleCollection = (songs) => {
+    if (!Array.isArray(songs) || songs.length === 0) return;
+    setIsMiniVisible(true);
+    player.playShuffled(songs);
   };
 
   const handlePlayQueueIndex = (queueIndex) => {
@@ -305,15 +389,36 @@ function App() {
 
   const handleToggleLike = (song) => {
     if (!song?.videoId) return;
-    setLikedSongs((previous) => {
-      const next = { ...previous };
-      if (next[song.videoId]) {
-        delete next[song.videoId];
-      } else {
-        next[song.videoId] = song;
-      }
-      return next;
-    });
+    library.toggleLike(song);
+  };
+
+  const handleRequestAddToPlaylist = (song) => {
+    if (!song?.videoId) return;
+    setAddToPlaylistSong(song);
+  };
+
+  const handleAddSongToPlaylist = (playlistId, song) => {
+    return library.addSongToPlaylist(playlistId, song);
+  };
+
+  const handleCreatePlaylist = (draft) => {
+    const playlist = library.createPlaylist(draft);
+    if (playlist) showToast(`Created “${playlist.name}”`);
+    return playlist;
+  };
+
+  const handleSavePlaylist = (changes) => {
+    if (!playlistForm?.playlistId) return;
+    library.updatePlaylist(playlistForm.playlistId, changes);
+    showToast('Playlist updated');
+  };
+
+  const handleDeletePlaylist = (playlistId) => {
+    const name = library.getPlaylist(playlistId)?.name;
+    library.deletePlaylist(playlistId);
+    setPlaylistForm(null);
+    setDetailStack((previous) => previous.filter((view) => !(view.type === 'playlist' && view.id === playlistId)));
+    showToast(name ? `Deleted “${name}”` : 'Playlist deleted');
   };
 
   const handleRemoveQueueItem = (queueIndex) => {
@@ -340,21 +445,33 @@ function App() {
 
   const handleClearRecentlyPlayed = () => {
     if (recentlyPlayed.length === 0) return;
-    setRecentlyPlayed([]);
+    library.clearRecent();
     showToast('Recently played cleared');
   };
 
-  const likedSongList = Object.values(likedSongs).filter(
-    (song) => song && typeof song.videoId === 'string',
-  );
   const isLikedView = activeCategory === 'Liked Songs';
   const isRecentlyPlayedView = activeCategory === 'Recently Played';
-  const isLocalView = isLikedView || isRecentlyPlayedView;
+  const isPlaylistsView = activeCategory === 'Playlists';
+  const isSearchView = activeCategory === 'Search Results';
+  const isLocalView = isLikedView || isRecentlyPlayedView || isPlaylistsView || Boolean(detailView);
   const displayedSongs = isLikedView
     ? likedSongList
     : isRecentlyPlayedView
       ? recentlyPlayed
       : catalog.items;
+  const searchChannels = isSearchView && !catalog.isLoading && !catalog.error
+    ? deriveSearchChannels(catalog.items)
+    : [];
+  const relatedSearchesForPage = isSearchView && submittedSearch
+    ? buildRelatedSearches(submittedSearch, 5)
+    : [];
+  const activeSearchTab =
+    isSearchView && (searchTab === 'channels' || searchTab === 'collections') ? searchTab : 'tracks';
+  const searchTabItems = [
+    { id: 'tracks', label: 'Tracks', count: catalog.items.length },
+    { id: 'channels', label: 'Channels', count: searchChannels.length },
+    { id: 'collections', label: 'Collections', count: searchChannels.length },
+  ];
 
   let pageTitle = 'Explore Music';
   let pageSubtitle = 'Find your rhythm with curated global hits and deep cuts.';
@@ -385,13 +502,33 @@ function App() {
     controls = (
       <>
         <DiscoverCategories activeId={discoverCategory.id} onSelect={handleDiscoverSelect} />
-        <p className="mb-8 flex items-center gap-2 text-xs font-medium text-zinc-500">
-          <span className="inline-block h-1.5 w-1.5 rounded-full bg-fuchsia-500" aria-hidden="true" />
-          <span>
-            <span className="font-bold text-zinc-300">{discoverCategory.label}:</span>{' '}
-            {discoverCategory.description}
-          </span>
-        </p>
+        <DiscoverHero
+          categoryLabel={discoverCategory.label}
+          categoryDescription={discoverCategory.description}
+          songs={catalog.items}
+          isLoading={catalog.isLoading}
+          currentSongId={player.currentSong?.videoId}
+          isPlaying={player.isPlaying}
+          onPlaySong={handlePlaySong}
+          onPlayAll={handlePlayCollection}
+          onShuffle={handleShuffleCollection}
+          onOpenArtist={handleOpenArtist}
+        />
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">
+              Now surfacing
+            </p>
+            <h2 className="mt-1 text-xl font-black tracking-tight text-white sm:text-2xl">
+              {discoverCategory.label}
+            </h2>
+          </div>
+          {!catalog.isLoading && !catalog.error && catalog.items.length > 0 && (
+            <span className="text-xs font-semibold tabular-nums text-zinc-500">
+              {catalog.items.length} {catalog.items.length === 1 ? 'track' : 'tracks'}
+            </span>
+          )}
+        </div>
       </>
     );
   } else if (activeCategory === 'Trending') {
@@ -436,6 +573,34 @@ function App() {
         </p>
       </>
     );
+  } else if (activeCategory === 'Liked Songs') {
+    if (likedSongList.length > 0) {
+      controls = (
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
+          <span className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs font-bold text-zinc-400">
+            Stored on this device
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handlePlayCollection(likedSongList)}
+              className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-bold text-zinc-950 transition-colors hover:bg-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-300"
+            >
+              <Play size={14} fill="currentColor" aria-hidden="true" />
+              Play all
+            </button>
+            <button
+              type="button"
+              onClick={() => handleShuffleCollection(likedSongList)}
+              className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-4 py-2 text-xs font-bold text-zinc-300 transition-colors hover:bg-white/[0.07] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
+            >
+              <Shuffle size={14} aria-hidden="true" />
+              Shuffle
+            </button>
+          </div>
+        </div>
+      );
+    }
   } else if (activeCategory === 'Recently Played') {
     if (recentlyPlayed.length > 0) {
       controls = (
@@ -456,23 +621,69 @@ function App() {
     }
   } else if (activeCategory === 'Search Results') {
     controls = (
-      <div className="mb-8 flex flex-wrap items-center gap-3">
-        {submittedSearch && (
-          <span className="rounded-full border border-fuchsia-500/20 bg-fuchsia-500/10 px-3 py-1.5 text-xs font-bold text-fuchsia-300">
-            Search: “{submittedSearch}”
-          </span>
-        )}
-        <button
-          type="button"
-          onClick={() => {
-            setQuery('');
-            setActiveCategory('Discover');
-            scrollMainToTop();
-          }}
-          className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs font-bold text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
+      <div className="mb-8 space-y-4">
+        <div className="flex flex-wrap items-center gap-3">
+          {submittedSearch && (
+            <span className="rounded-full border border-fuchsia-500/20 bg-fuchsia-500/10 px-3 py-1.5 text-xs font-bold text-fuchsia-300">
+              Search: “{submittedSearch}”
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setQuery('');
+              setActiveCategory('Discover');
+              scrollMainToTop();
+            }}
+            className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs font-bold text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
+          >
+            Back to Discover
+          </button>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Search result categories"
+          className="flex flex-wrap items-center gap-2"
         >
-          Back to Discover
-        </button>
+          {searchTabItems.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeSearchTab === tab.id}
+              onClick={() => setSearchTab(tab.id)}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 ${
+                activeSearchTab === tab.id
+                  ? 'border-fuchsia-500/50 bg-fuchsia-500/15 text-white'
+                  : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:bg-white/[0.06] hover:text-white'
+              }`}
+            >
+              {tab.label}
+              <span className="text-[10px] tabular-nums text-zinc-500">
+                {catalog.isLoading ? '…' : tab.count}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        {relatedSearchesForPage.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-500">
+              Related searches
+            </span>
+            {relatedSearchesForPage.map((relatedQuery) => (
+              <button
+                key={relatedQuery}
+                type="button"
+                onClick={() => handleSubmitSearch(relatedQuery)}
+                className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs font-semibold text-zinc-300 transition-colors hover:border-fuchsia-500/40 hover:bg-white/[0.07] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
+              >
+                <span className="truncate">{relatedQuery}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     );
   }
@@ -498,10 +709,12 @@ function App() {
   }
 
   return (
-    <div className="relative flex min-h-screen overflow-x-hidden bg-[#050505] text-zinc-100">
+    <div className="relative flex min-h-screen overflow-x-hidden bg-[#060608] text-zinc-100">
+      <CinematicIntro isAppReady={!catalog.isLoading || Boolean(catalog.error)} />
+
       <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
-        <div className="absolute left-[-10%] top-[-10%] h-[50%] w-[50%] rounded-full bg-fuchsia-600/5 blur-[150px]" />
-        <div className="absolute bottom-[-10%] right-[-10%] h-[60%] w-[60%] rounded-full bg-violet-600/5 blur-[180px]" />
+        <div className="absolute left-[-10%] top-[-15%] h-[45%] w-[45%] rounded-full bg-fuchsia-600/[0.04] blur-[160px]" />
+        <div className="absolute bottom-[-15%] right-[-10%] h-[50%] w-[50%] rounded-full bg-violet-600/[0.04] blur-[180px]" />
       </div>
 
       <button
@@ -509,9 +722,9 @@ function App() {
         onClick={() => setIsSidebarOpen((open) => !open)}
         aria-label={isSidebarOpen ? 'Close navigation' : 'Open navigation'}
         aria-expanded={isSidebarOpen}
-        className="fixed left-4 top-4 z-[70] rounded-full border border-white/10 bg-white/10 p-3 backdrop-blur-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 lg:hidden"
+        className="fixed left-3.5 top-3.5 z-[70] inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#111115]/90 text-zinc-200 backdrop-blur-xl transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 lg:hidden"
       >
-        {isSidebarOpen ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
+        {isSidebarOpen ? <X size={19} aria-hidden="true" /> : <Menu size={19} aria-hidden="true" />}
       </button>
 
       {isSidebarOpen && (
@@ -528,10 +741,18 @@ function App() {
         isOpen={isSidebarOpen}
         likedCount={likedSongList.length}
         recentCount={recentlyPlayed.length}
+        playlists={playlists}
+        activePlaylistId={detailView?.type === 'playlist' ? detailView.id : ''}
+        onOpenPlaylist={handleOpenPlaylist}
         onOpenModal={(modal) => {
           setIsSidebarOpen(false);
           setActiveModal(modal);
         }}
+        configured={cloud.configured}
+        user={cloud.user}
+        syncState={cloud.syncState}
+        onLogout={handleLogout}
+        onRetrySync={cloud.retrySync}
       />
 
       <main
@@ -544,37 +765,185 @@ function App() {
           onSubmit={handleSubmitSearch}
           searchHistory={searchHistory}
           onRemoveHistory={handleRemoveHistory}
+          onClearHistory={handleClearSearchHistory}
           onOpenModal={setActiveModal}
+          configured={cloud.configured}
+          user={cloud.user}
+          syncState={cloud.syncState}
+          onLogout={handleLogout}
+          onRetrySync={cloud.retrySync}
         />
 
-        <div className="px-6 pb-40 pt-8 lg:px-12">
-          <div className="mb-8 animate-fade-in pr-4">
-            <h1 className="mb-4 text-4xl font-black tracking-tighter text-white md:text-6xl">
-              {pageTitle}
-            </h1>
-            <p className="max-w-2xl font-medium text-zinc-500">{pageSubtitle}</p>
-          </div>
+        <div className="mx-auto w-full max-w-[1440px] flex-1 px-4 pt-7 sm:px-6 lg:px-10">
+          {detailView?.type === 'artist' ? (
+            <ArtistPage
+              key={`artist:${detailView.channelId || detailView.name}`}
+              channelId={detailView.channelId}
+              name={detailView.name}
+              currentSongId={player.currentSong?.videoId}
+              isPlaying={player.isPlaying}
+              likedSongs={likedSongs}
+              onBack={popDetail}
+              onPlaySong={handlePlaySong}
+              onPlayAll={handlePlayCollection}
+              onShuffle={handleShuffleCollection}
+              onToggleLike={handleToggleLike}
+              onAddToQueue={handleAddToQueue}
+              onPlayNext={handlePlayNext}
+              onAddToPlaylist={handleRequestAddToPlaylist}
+              onOpenArtist={handleOpenArtist}
+              onOpenCollection={handleOpenCollection}
+              onOpenSearch={handleSubmitSearch}
+            />
+          ) : detailView?.type === 'collection' ? (
+            <CollectionPage
+              key={`collection:${detailView.channelId || detailView.name}:${detailView.collectionId}`}
+              channelId={detailView.channelId}
+              name={detailView.name}
+              collectionId={detailView.collectionId}
+              currentSongId={player.currentSong?.videoId}
+              isPlaying={player.isPlaying}
+              likedSongs={likedSongs}
+              onBack={popDetail}
+              onOpenArtist={handleOpenArtist}
+              onOpenSearch={handleSubmitSearch}
+              onPlaySong={handlePlaySong}
+              onPlayAll={handlePlayCollection}
+              onShuffle={handleShuffleCollection}
+              onToggleLike={handleToggleLike}
+              onAddToQueue={handleAddToQueue}
+              onPlayNext={handlePlayNext}
+              onAddToPlaylist={handleRequestAddToPlaylist}
+            />
+          ) : detailView?.type === 'playlist' ? (
+            activePlaylist ? (
+              <PlaylistDetail
+                key={activePlaylist.id}
+                playlist={activePlaylist}
+                currentSongId={player.currentSong?.videoId}
+                isPlaying={player.isPlaying}
+                likedSongs={likedSongs}
+                onBack={popDetail}
+                onPlaySong={handlePlaySong}
+                onPlayAll={handlePlayCollection}
+                onShuffle={handleShuffleCollection}
+                onToggleLike={handleToggleLike}
+                onAddToPlaylist={handleRequestAddToPlaylist}
+                onOpenArtist={handleOpenArtist}
+                onRemoveSong={(videoId) => library.removeSongFromPlaylist(activePlaylist.id, videoId)}
+                onMoveSong={(fromIndex, toIndex) => library.moveSongInPlaylist(activePlaylist.id, fromIndex, toIndex)}
+                onEdit={() => setPlaylistForm({ mode: 'edit', playlistId: activePlaylist.id })}
+                onDelete={() => handleDeletePlaylist(activePlaylist.id)}
+              />
+            ) : (
+              <div className="glass-card rounded-3xl px-6 py-16 text-center">
+                <p className="text-lg font-bold text-zinc-200">Playlist not found</p>
+                <p className="mt-1 text-sm text-zinc-500">It may have been deleted from your library.</p>
+                <button
+                  type="button"
+                  onClick={popDetail}
+                  className="mt-5 rounded-full bg-white/10 px-4 py-2 text-xs font-bold text-white hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
+                >
+                  Back
+                </button>
+              </div>
+            )
+          ) : isPlaylistsView ? (
+            <>
+              <div className="mb-7 animate-fade-in pr-4">
+                <h1 className="mb-2 text-3xl font-black tracking-tight text-white sm:text-4xl lg:text-5xl">
+                  Your Playlists
+                </h1>
+                <p className="max-w-2xl text-sm font-medium text-zinc-400 sm:text-base">
+                  Build your own collections of songs. Playlists are saved on this device.
+                </p>
+              </div>
+              <PlaylistsView
+                playlists={playlists}
+                onOpenPlaylist={handleOpenPlaylist}
+                onCreatePlaylist={() => setPlaylistForm({ mode: 'create' })}
+                onEditPlaylist={(playlistId) => setPlaylistForm({ mode: 'edit', playlistId })}
+              />
+            </>
+          ) : (
+            <>
+              <div className="mb-6 animate-fade-in pr-2">
+                <p className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.22em] text-zinc-500">
+                  {activeCategory === 'Discover'
+                    ? 'Beyond the Sound'
+                    : activeCategory === 'Liked Songs' || activeCategory === 'Recently Played'
+                      ? 'Your Library'
+                      : activeCategory === 'Search Results'
+                        ? 'Search'
+                        : 'Curated Discovery'}
+                </p>
+                <h1 className="text-3xl font-black tracking-[-0.035em] text-white sm:text-4xl lg:text-[2.75rem]">
+                  {pageTitle}
+                </h1>
+                {activeCategory !== 'Discover' && (
+                  <p className="mt-2 max-w-2xl text-sm font-medium text-zinc-400 sm:text-base">{pageSubtitle}</p>
+                )}
+              </div>
 
-          {controls}
+              {controls}
 
-          <ResultsGrid
-            songs={displayedSongs}
-            isLoading={!isLocalView && catalog.isLoading}
-            error={isLocalView ? '' : catalog.error}
-            onRetry={isLocalView ? undefined : catalog.retry}
-            currentSongId={player.currentSong?.videoId}
-            isPlaying={player.isPlaying}
-            likedSongs={likedSongs}
-            onPlaySong={handlePlaySong}
-            onToggleLike={handleToggleLike}
-            onAddToQueue={handleAddToQueue}
-            onPlayNext={handlePlayNext}
-            showDates={activeCategory === 'New Releases'}
-            emptyTitle={emptyTitle}
-            emptyMessage={emptyMessage}
-            emptyHint={emptyHint}
-          />
+              {isSearchView && activeSearchTab === 'channels' ? (
+                catalog.isLoading ? (
+                  <div role="status" aria-live="polite" aria-busy="true" className="glass-card rounded-3xl px-6 py-16 text-center text-sm text-zinc-500">
+                    Loading channels from these search results...
+                  </div>
+                ) : catalog.error ? (
+                  <div role="alert" className="glass-card rounded-3xl px-6 py-16 text-center text-sm text-zinc-400">
+                    Channel insights are unavailable because the search request failed. Try again above.
+                  </div>
+                ) : (
+                  <SearchChannelsPanel channels={searchChannels} onOpenArtist={handleOpenArtist} />
+                )
+              ) : isSearchView && activeSearchTab === 'collections' ? (
+                catalog.isLoading ? (
+                  <div role="status" aria-live="polite" aria-busy="true" className="glass-card rounded-3xl px-6 py-16 text-center text-sm text-zinc-500">
+                    Loading collection sources from these search results...
+                  </div>
+                ) : catalog.error ? (
+                  <div role="alert" className="glass-card rounded-3xl px-6 py-16 text-center text-sm text-zinc-400">
+                    Collection insights are unavailable because the search request failed. Try again above.
+                  </div>
+                ) : (
+                  <SearchCollectionsPanel
+                    channels={searchChannels}
+                    onOpenArtist={handleOpenArtist}
+                    onOpenCollection={handleOpenCollection}
+                  />
+                )
+              ) : (
+                <ResultsGrid
+                  songs={displayedSongs}
+                  isLoading={!isLocalView && catalog.isLoading}
+                  error={isLocalView ? '' : catalog.error}
+                  onRetry={isLocalView ? undefined : catalog.retry}
+                  currentSongId={player.currentSong?.videoId}
+                  isPlaying={player.isPlaying}
+                  likedSongs={likedSongs}
+                  onPlaySong={handlePlaySong}
+                  onToggleLike={handleToggleLike}
+                  onAddToQueue={handleAddToQueue}
+                  onPlayNext={handlePlayNext}
+                  onAddToPlaylist={handleRequestAddToPlaylist}
+                  onOpenArtist={handleOpenArtist}
+                  showDates={activeCategory === 'New Releases'}
+                  emptyTitle={emptyTitle}
+                  emptyMessage={emptyMessage}
+                  emptyHint={emptyHint}
+                />
+              )}
+            </>
+          )}
         </div>
+
+        <Footer
+          onNavigate={handleNavigate}
+          hasMiniPlayer={Boolean(currentPlaybackSong && isMiniVisible && !isFullscreen)}
+        />
       </main>
 
       <Player
@@ -590,6 +959,7 @@ function App() {
         onDismissMini={handleDismissMini}
         likedSongs={likedSongs}
         onToggleLike={handleToggleLike}
+        onOpenArtist={handleOpenArtist}
       />
 
       <QueuePanel
@@ -600,16 +970,51 @@ function App() {
         currentSong={player.currentSong}
         upcoming={player.upcoming}
         isPlaying={player.isPlaying}
+        likedSongs={likedSongs}
         onPlayIndex={handlePlayQueueIndex}
         onRemove={handleRemoveQueueItem}
         onClear={handleClearQueue}
+        onToggleLike={handleToggleLike}
+        onOpenArtist={handleOpenArtist}
       />
 
       <AccountModals
         activeModal={activeModal}
         onClose={() => setActiveModal(null)}
         onSwitchModal={setActiveModal}
+        configured={cloud.configured}
+        unavailable={cloud.unavailable}
+        user={cloud.user}
+        notice={cloud.notice}
+        recoveryMode={cloud.recoveryMode}
+        syncState={cloud.syncState}
+        onLogin={cloud.login}
+        onSignup={cloud.signup}
+        onRecover={cloud.recover}
+        onUpdatePassword={cloud.updatePassword}
+        onLogout={handleLogout}
+        onClearNotice={cloud.clearNotice}
       />
+
+      {playlistForm && (
+        <PlaylistFormModal
+          key={`${playlistForm.mode}:${playlistForm.playlistId || 'new'}`}
+          mode={playlistForm.mode}
+          playlist={editingPlaylist}
+          onClose={() => setPlaylistForm(null)}
+          onSubmit={playlistForm.mode === 'edit' ? handleSavePlaylist : handleCreatePlaylist}
+        />
+      )}
+
+      {addToPlaylistSong && (
+        <AddToPlaylistModal
+          song={addToPlaylistSong}
+          playlists={playlists}
+          onClose={() => setAddToPlaylistSong(null)}
+          onAdd={handleAddSongToPlaylist}
+          onCreate={handleCreatePlaylist}
+        />
+      )}
 
       {toast && (
         <div

@@ -1,0 +1,653 @@
+import {
+  createRateLimiter,
+  firstHeader,
+  getClientIp,
+  hasJsonContentType,
+  hasOnlyKeys,
+  isOriginAllowed,
+  readJsonBody,
+  sendError,
+  sendJson,
+} from './http.js';
+import {
+  applySetCookies,
+  clearSessionCookies,
+  createSessionCookies,
+  DEFAULT_UPSTREAM_TIMEOUT_MS,
+  getSupabaseConfig,
+  isTokenLike,
+  resolveSession,
+  sanitizeUser,
+  supabaseFetchJson,
+} from './supabase.js';
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ALLOWED_CALLBACK_TYPES = new Set(['signup', 'recovery', 'magiclink', 'email', 'invite']);
+
+function hasControlCharacters(value) {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 32 || code === 127) return true;
+  }
+  return false;
+}
+
+const DEFAULT_RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const DEFAULT_RATE_LIMIT_MAX = 20;
+const AUTH_BODY_LIMIT = 16 * 1024;
+
+function createSilentLogger(logger) {
+  const safe = logger && typeof logger === 'object' ? logger : {};
+  const call = (level, event, details) => {
+    if (typeof safe[level] === 'function') safe[level](event, details);
+  };
+  return {
+    warn: (event, details) => call('warn', event, details),
+    error: (event, details) => call('error', event, details),
+  };
+}
+
+function parseEmail(value) {
+  if (typeof value !== 'string') return '';
+  const email = value.trim().toLowerCase();
+  if (
+    !email ||
+    email.length > 254 ||
+    hasControlCharacters(email) ||
+    !EMAIL_PATTERN.test(email)
+  ) {
+    return '';
+  }
+  return email;
+}
+
+function parsePassword(value, { minLength = 8 } = {}) {
+  if (typeof value !== 'string') return '';
+  if (value.length < minLength || value.length > 128) return '';
+  return value;
+}
+
+function parseFullName(value) {
+  if (typeof value !== 'string') return '';
+  if (hasControlCharacters(value)) return '';
+  const name = value.replace(/\s+/g, ' ').trim().slice(0, 80);
+  return name;
+}
+
+function getAppOrigin(env) {
+  const raw = typeof env?.APP_ORIGIN === 'string' ? env.APP_ORIGIN.trim() : '';
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) return '';
+    const pathname = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.origin}${pathname}`;
+  } catch {
+    return '';
+  }
+}
+
+function responseText(data) {
+  if (!data || typeof data !== 'object') return '';
+  const candidates = [
+    data.error_description,
+    data.msg,
+    data.message,
+    data.error,
+    data.error_code,
+    data.code,
+  ];
+  return candidates.filter((value) => typeof value === 'string').join(' ').toLowerCase();
+}
+
+function loginFailure(res, result) {
+  if (result.networkError) {
+    sendError(res, 502, 'AUTH_UNAVAILABLE', 'Account service is temporarily unavailable. Please try again.');
+    return;
+  }
+  if (result.status === 429) {
+    sendError(res, 429, 'RATE_LIMITED', 'Too many attempts. Please wait and try again.');
+    return;
+  }
+  const text = responseText(result.data);
+  if (text.includes('email not confirmed') || text.includes('email_not_confirmed')) {
+    sendError(res, 403, 'EMAIL_NOT_CONFIRMED', 'Please confirm your email address before logging in.');
+    return;
+  }
+  if (result.status >= 500) {
+    sendError(res, 502, 'AUTH_UNAVAILABLE', 'Account service is temporarily unavailable. Please try again.');
+    return;
+  }
+  sendError(res, 401, 'INVALID_CREDENTIALS', 'Incorrect email or password.');
+}
+
+function signupFailure(res, result) {
+  if (result.networkError) {
+    sendError(res, 502, 'AUTH_UNAVAILABLE', 'Account service is temporarily unavailable. Please try again.');
+    return;
+  }
+  if (result.status === 429) {
+    sendError(res, 429, 'RATE_LIMITED', 'Too many attempts. Please wait and try again.');
+    return;
+  }
+  const text = responseText(result.data);
+  if (
+    result.status === 409 ||
+    text.includes('already registered') ||
+    text.includes('already exists') ||
+    text.includes('user_already_exists')
+  ) {
+    sendError(res, 409, 'EMAIL_IN_USE', 'An account with this email already exists. Try logging in.');
+    return;
+  }
+  if (text.includes('weak') || text.includes('password')) {
+    sendError(res, 400, 'WEAK_PASSWORD', 'Password does not meet the security requirements.');
+    return;
+  }
+  if (result.status >= 500) {
+    sendError(res, 502, 'AUTH_UNAVAILABLE', 'Account service is temporarily unavailable. Please try again.');
+    return;
+  }
+  sendError(res, 400, 'INVALID_SIGNUP', 'Could not create an account with those details.');
+}
+
+export function createAuthHandlers(options = {}) {
+  const env = options.env || process.env;
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+  const timeoutMs = Number.isFinite(options.timeoutMs)
+    ? options.timeoutMs
+    : DEFAULT_UPSTREAM_TIMEOUT_MS;
+  const now = options.now || Date.now;
+  const logger = createSilentLogger(options.logger);
+  const rateLimiter = createRateLimiter({
+    windowMs: Number.isFinite(options.rateLimitWindowMs)
+      ? options.rateLimitWindowMs
+      : DEFAULT_RATE_LIMIT_WINDOW_MS,
+    max: Number.isFinite(options.rateLimitMax) ? options.rateLimitMax : DEFAULT_RATE_LIMIT_MAX,
+    now,
+  });
+
+  function preflight(req, res, { method, json = true } = {}) {
+    if (req.method !== method) {
+      sendError(res, 405, 'METHOD_NOT_ALLOWED', `Use ${method} for this endpoint.`, { Allow: method });
+      return false;
+    }
+    if (!isOriginAllowed(req)) {
+      sendError(res, 403, 'CROSS_ORIGIN_REQUEST', 'Cross-origin requests are not allowed.');
+      return false;
+    }
+    if (json && !hasJsonContentType(req)) {
+      sendError(res, 415, 'UNSUPPORTED_MEDIA_TYPE', 'Content-Type must be application/json.');
+      return false;
+    }
+    return true;
+  }
+
+  function enforceRateLimit(req, res, keyPrefix) {
+    const limit = rateLimiter.consume(`${keyPrefix}:${getClientIp(req)}`);
+    if (limit.allowed) return true;
+    sendError(res, 429, 'RATE_LIMITED', 'Too many attempts. Please wait and try again.', {
+      'Retry-After': String(limit.retryAfter),
+    });
+    return false;
+  }
+
+  async function readBody(req, res, { allowEmpty = false } = {}) {
+    try {
+      const result = await readJsonBody(req, { maxBytes: AUTH_BODY_LIMIT, allowEmpty });
+      if (result.error) {
+        sendError(res, 400, result.error[0], result.error[1]);
+        return null;
+      }
+      return result.value;
+    } catch (error) {
+      if (error?.code === 'BODY_TOO_LARGE') {
+        sendError(res, 413, 'BODY_TOO_LARGE', 'Request body is too large.');
+      } else {
+        sendError(res, 400, 'INVALID_BODY', 'Could not read the request body.');
+      }
+      return null;
+    }
+  }
+
+  async function session(req, res) {
+    try {
+      if (req.method !== 'GET') {
+        sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET for this endpoint.', { Allow: 'GET' });
+        return;
+      }
+      const config = getSupabaseConfig(env);
+      if (!config.configured) {
+        sendJson(res, 200, { configured: false, user: null }, { 'Cache-Control': 'no-store' });
+        return;
+      }
+
+      const resolved = await resolveSession({ req, config, fetchImpl, timeoutMs });
+      applySetCookies(res, resolved.cookies);
+      if (resolved.status === 'unavailable') {
+        sendError(res, 502, 'AUTH_UNAVAILABLE', 'Account service is temporarily unavailable.');
+        return;
+      }
+      sendJson(
+        res,
+        200,
+        {
+          configured: true,
+          user: resolved.status === 'authenticated' ? resolved.user : null,
+        },
+        { 'Cache-Control': 'no-store' },
+      );
+    } catch {
+      logger.error('auth_session_error');
+      if (!res.headersSent) {
+        sendError(res, 500, 'INTERNAL_ERROR', 'An unexpected server error occurred.');
+      }
+    }
+  }
+
+  async function login(req, res) {
+    try {
+      if (!preflight(req, res, { method: 'POST' })) return;
+      const config = getSupabaseConfig(env);
+      if (!config.configured) {
+        sendError(res, 503, 'CONFIGURATION_ERROR', 'Accounts are not configured on this server.');
+        return;
+      }
+      const body = await readBody(req, res);
+      if (!body) return;
+      if (!hasOnlyKeys(body, ['email', 'password'])) {
+        sendError(res, 400, 'INVALID_BODY', 'Only email and password are accepted.');
+        return;
+      }
+      const email = parseEmail(body.email);
+      const password = parsePassword(body.password, { minLength: 1 });
+      if (!email || !password) {
+        sendError(res, 400, 'INVALID_CREDENTIALS', 'Enter a valid email address and password.');
+        return;
+      }
+      if (!enforceRateLimit(req, res, 'login')) return;
+
+      const result = await supabaseFetchJson({
+        config,
+        path: '/auth/v1/token?grant_type=password',
+        method: 'POST',
+        body: { email, password },
+        fetchImpl,
+        timeoutMs,
+      });
+      if (!result.ok) {
+        logger.warn('auth_login_failed', { status: result.status });
+        loginFailure(res, result);
+        return;
+      }
+
+      const user = sanitizeUser(result.data?.user);
+      if (!user || !isTokenLike(result.data?.access_token) || !isTokenLike(result.data?.refresh_token)) {
+        logger.warn('auth_login_invalid_response', { status: result.status });
+        sendError(res, 502, 'INVALID_AUTH_RESPONSE', 'Account service returned an unexpected response.');
+        return;
+      }
+
+      const cookies = createSessionCookies(req, result.data);
+      sendJson(
+        res,
+        200,
+        { configured: true, user },
+        { 'Cache-Control': 'no-store', 'Set-Cookie': cookies },
+      );
+    } catch {
+      logger.error('auth_login_error');
+      if (!res.headersSent) {
+        sendError(res, 500, 'INTERNAL_ERROR', 'An unexpected server error occurred.');
+      }
+    }
+  }
+
+  async function signup(req, res) {
+    try {
+      if (!preflight(req, res, { method: 'POST' })) return;
+      const config = getSupabaseConfig(env);
+      if (!config.configured) {
+        sendError(res, 503, 'CONFIGURATION_ERROR', 'Accounts are not configured on this server.');
+        return;
+      }
+      const body = await readBody(req, res);
+      if (!body) return;
+      if (!hasOnlyKeys(body, ['fullName', 'email', 'password'])) {
+        sendError(res, 400, 'INVALID_BODY', 'Only fullName, email, and password are accepted.');
+        return;
+      }
+      const fullName = parseFullName(body.fullName);
+      const email = parseEmail(body.email);
+      const password = parsePassword(body.password, { minLength: 8 });
+      if (!fullName) {
+        sendError(res, 400, 'INVALID_NAME', 'Enter your name (up to 80 characters).');
+        return;
+      }
+      if (!email) {
+        sendError(res, 400, 'INVALID_EMAIL', 'Enter a valid email address.');
+        return;
+      }
+      if (!password) {
+        sendError(res, 400, 'WEAK_PASSWORD', 'Password must be between 8 and 128 characters.');
+        return;
+      }
+      if (!enforceRateLimit(req, res, 'signup')) return;
+
+      const appOrigin = getAppOrigin(env);
+      const path = appOrigin
+        ? `/auth/v1/signup?redirect_to=${encodeURIComponent(appOrigin)}`
+        : '/auth/v1/signup';
+      const result = await supabaseFetchJson({
+        config,
+        path,
+        method: 'POST',
+        body: { email, password, data: { full_name: fullName } },
+        fetchImpl,
+        timeoutMs,
+      });
+      if (!result.ok) {
+        logger.warn('auth_signup_failed', { status: result.status });
+        signupFailure(res, result);
+        return;
+      }
+
+      const payload = result.data && typeof result.data === 'object' ? result.data : {};
+      const nestedSession =
+        payload.session && typeof payload.session === 'object' ? payload.session : null;
+      const sessionData =
+        isTokenLike(payload.access_token) && isTokenLike(payload.refresh_token)
+          ? payload
+          : nestedSession &&
+              isTokenLike(nestedSession.access_token) &&
+              isTokenLike(nestedSession.refresh_token)
+            ? nestedSession
+            : null;
+      const rawUser = payload.user || nestedSession?.user || (typeof payload.id === 'string' ? payload : null);
+      const user = sanitizeUser(rawUser);
+
+      if (sessionData) {
+        if (!user) {
+          logger.warn('auth_signup_invalid_response', { status: result.status });
+          sendError(res, 502, 'INVALID_AUTH_RESPONSE', 'Account service returned an unexpected response.');
+          return;
+        }
+        const cookies = createSessionCookies(req, sessionData);
+        sendJson(
+          res,
+          200,
+          { configured: true, user, requiresEmailConfirmation: false },
+          { 'Cache-Control': 'no-store', 'Set-Cookie': cookies },
+        );
+        return;
+      }
+
+      if (!user) {
+        logger.warn('auth_signup_invalid_response', { status: result.status });
+        sendError(res, 502, 'INVALID_AUTH_RESPONSE', 'Account service returned an unexpected response.');
+        return;
+      }
+
+      sendJson(
+        res,
+        200,
+        { configured: true, user: null, requiresEmailConfirmation: true },
+        { 'Cache-Control': 'no-store' },
+      );
+    } catch {
+      logger.error('auth_signup_error');
+      if (!res.headersSent) {
+        sendError(res, 500, 'INTERNAL_ERROR', 'An unexpected server error occurred.');
+      }
+    }
+  }
+
+  async function logout(req, res) {
+    try {
+      if (!preflight(req, res, { method: 'POST' })) return;
+      const body = await readBody(req, res, { allowEmpty: true });
+      if (!body) return;
+      if (!hasOnlyKeys(body, [])) {
+        sendError(res, 400, 'INVALID_BODY', 'Logout does not accept any fields.');
+        return;
+      }
+
+      const config = getSupabaseConfig(env);
+      if (config.configured) {
+        const cookieHeader = firstHeader(req.headers?.cookie);
+        if (cookieHeader) {
+          const accessCookie = cookieHeader
+            .split(';')
+            .map((part) => part.trim())
+            .find((part) => part.startsWith('naava_at='));
+          const rawToken = accessCookie ? accessCookie.slice('naava_at='.length) : '';
+          let accessToken = '';
+          try {
+            accessToken = decodeURIComponent(rawToken);
+          } catch {
+            accessToken = rawToken;
+          }
+          if (isTokenLike(accessToken)) {
+            const result = await supabaseFetchJson({
+              config,
+              path: '/auth/v1/logout?scope=local',
+              method: 'POST',
+              accessToken,
+              fetchImpl,
+              timeoutMs,
+            });
+            if (!result.ok) {
+              logger.warn('auth_logout_upstream_failed', { status: result.status });
+            }
+          }
+        }
+      }
+
+      sendJson(
+        res,
+        200,
+        { configured: config.configured, user: null },
+        { 'Cache-Control': 'no-store', 'Set-Cookie': clearSessionCookies(req) },
+      );
+    } catch {
+      logger.error('auth_logout_error');
+      if (!res.headersSent) {
+        sendError(res, 500, 'INTERNAL_ERROR', 'An unexpected server error occurred.');
+      }
+    }
+  }
+
+  async function recover(req, res) {
+    try {
+      if (!preflight(req, res, { method: 'POST' })) return;
+      const config = getSupabaseConfig(env);
+      if (!config.configured) {
+        sendError(res, 503, 'CONFIGURATION_ERROR', 'Accounts are not configured on this server.');
+        return;
+      }
+      const body = await readBody(req, res);
+      if (!body) return;
+      if (!hasOnlyKeys(body, ['email'])) {
+        sendError(res, 400, 'INVALID_BODY', 'Only email is accepted.');
+        return;
+      }
+      const email = parseEmail(body.email);
+      if (!email) {
+        sendError(res, 400, 'INVALID_EMAIL', 'Enter a valid email address.');
+        return;
+      }
+      if (!enforceRateLimit(req, res, 'recover')) return;
+
+      const appOrigin = getAppOrigin(env);
+      const path = appOrigin
+        ? `/auth/v1/recover?redirect_to=${encodeURIComponent(appOrigin)}`
+        : '/auth/v1/recover';
+      const result = await supabaseFetchJson({
+        config,
+        path,
+        method: 'POST',
+        body: { email },
+        fetchImpl,
+        timeoutMs,
+      });
+      if (result.networkError || result.status >= 500) {
+        logger.warn('auth_recover_failed', { status: result.status });
+        sendError(res, 502, 'AUTH_UNAVAILABLE', 'Account service is temporarily unavailable. Please try again.');
+        return;
+      }
+      if (result.status === 429) {
+        sendError(res, 429, 'RATE_LIMITED', 'Too many attempts. Please wait and try again.');
+        return;
+      }
+      // Always return the same response to avoid disclosing whether an email is registered.
+      sendJson(
+        res,
+        200,
+        {
+          configured: true,
+          message: 'If an account exists for that email, a password reset link has been sent.',
+        },
+        { 'Cache-Control': 'no-store' },
+      );
+    } catch {
+      logger.error('auth_recover_error');
+      if (!res.headersSent) {
+        sendError(res, 500, 'INTERNAL_ERROR', 'An unexpected server error occurred.');
+      }
+    }
+  }
+
+  async function password(req, res) {
+    try {
+      if (!preflight(req, res, { method: 'POST' })) return;
+      const config = getSupabaseConfig(env);
+      if (!config.configured) {
+        sendError(res, 503, 'CONFIGURATION_ERROR', 'Accounts are not configured on this server.');
+        return;
+      }
+      const body = await readBody(req, res);
+      if (!body) return;
+      if (!hasOnlyKeys(body, ['password'])) {
+        sendError(res, 400, 'INVALID_BODY', 'Only password is accepted.');
+        return;
+      }
+      const nextPassword = parsePassword(body.password, { minLength: 8 });
+      if (!nextPassword) {
+        sendError(res, 400, 'WEAK_PASSWORD', 'Password must be between 8 and 128 characters.');
+        return;
+      }
+      if (!enforceRateLimit(req, res, 'password')) return;
+
+      const resolved = await resolveSession({ req, config, fetchImpl, timeoutMs });
+      applySetCookies(res, resolved.cookies);
+      if (resolved.status === 'unavailable') {
+        sendError(res, 502, 'AUTH_UNAVAILABLE', 'Account service is temporarily unavailable.');
+        return;
+      }
+      if (resolved.status !== 'authenticated') {
+        sendError(res, 401, 'UNAUTHENTICATED', 'Log in again to update your password.');
+        return;
+      }
+
+      const result = await supabaseFetchJson({
+        config,
+        path: '/auth/v1/user',
+        method: 'PUT',
+        body: { password: nextPassword },
+        accessToken: resolved.accessToken,
+        fetchImpl,
+        timeoutMs,
+      });
+      if (!result.ok) {
+        logger.warn('auth_password_update_failed', { status: result.status });
+        if (result.networkError || result.status >= 500) {
+          sendError(res, 502, 'AUTH_UNAVAILABLE', 'Account service is temporarily unavailable.');
+        } else if (result.status === 429) {
+          sendError(res, 429, 'RATE_LIMITED', 'Too many attempts. Please wait and try again.');
+        } else if (result.status === 401) {
+          sendError(res, 401, 'SESSION_EXPIRED', 'Your session has expired. Request a new reset link.');
+        } else {
+          sendError(res, 400, 'WEAK_PASSWORD', 'Password does not meet the security requirements.');
+        }
+        return;
+      }
+
+      const user = sanitizeUser(result.data) || resolved.user;
+      sendJson(
+        res,
+        200,
+        { configured: true, user },
+        { 'Cache-Control': 'no-store' },
+      );
+    } catch {
+      logger.error('auth_password_error');
+      if (!res.headersSent) {
+        sendError(res, 500, 'INTERNAL_ERROR', 'An unexpected server error occurred.');
+      }
+    }
+  }
+
+  async function callback(req, res) {
+    try {
+      if (!preflight(req, res, { method: 'POST' })) return;
+      const config = getSupabaseConfig(env);
+      if (!config.configured) {
+        sendError(res, 503, 'CONFIGURATION_ERROR', 'Accounts are not configured on this server.');
+        return;
+      }
+      const body = await readBody(req, res);
+      if (!body) return;
+      if (!hasOnlyKeys(body, ['access_token', 'refresh_token', 'type'])) {
+        sendError(res, 400, 'INVALID_BODY', 'Unexpected callback fields.');
+        return;
+      }
+      const accessToken = isTokenLike(body.access_token) ? body.access_token : '';
+      const refreshToken = isTokenLike(body.refresh_token) ? body.refresh_token : '';
+      const type =
+        typeof body.type === 'string' && ALLOWED_CALLBACK_TYPES.has(body.type.toLowerCase())
+          ? body.type.toLowerCase()
+          : '';
+      if (!accessToken || !refreshToken) {
+        sendError(res, 400, 'INVALID_SESSION', 'This sign-in link is invalid or incomplete.');
+        return;
+      }
+      if (!enforceRateLimit(req, res, 'callback')) return;
+
+      const result = await supabaseFetchJson({
+        config,
+        path: '/auth/v1/user',
+        accessToken,
+        fetchImpl,
+        timeoutMs,
+      });
+      if (result.networkError) {
+        sendError(res, 502, 'AUTH_UNAVAILABLE', 'Account service is temporarily unavailable.');
+        return;
+      }
+      const user = result.ok ? sanitizeUser(result.data) : null;
+      if (!user) {
+        sendError(res, 401, 'INVALID_SESSION', 'This sign-in link is invalid or has expired.');
+        return;
+      }
+
+      const cookies = createSessionCookies(req, {
+        access_token: accessToken,
+        refresh_token: refreshToken,
+      });
+      sendJson(
+        res,
+        200,
+        { configured: true, user, recovery: type === 'recovery' },
+        { 'Cache-Control': 'no-store', 'Set-Cookie': cookies },
+      );
+    } catch {
+      logger.error('auth_callback_error');
+      if (!res.headersSent) {
+        sendError(res, 500, 'INTERNAL_ERROR', 'An unexpected server error occurred.');
+      }
+    }
+  }
+
+  return { session, login, signup, logout, recover, password, callback };
+}

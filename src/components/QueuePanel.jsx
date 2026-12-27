@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { ListMusic, Play, Trash2, X } from 'lucide-react';
+import { Heart, ListMusic, Play, Trash2, X } from 'lucide-react';
 import { decodeHtmlEntities, formatDuration } from '../lib/format.js';
 import Thumbnail from './Thumbnail.jsx';
 
@@ -11,9 +11,12 @@ export default function QueuePanel({
   currentSong,
   upcoming,
   isPlaying,
+  likedSongs = {},
   onPlayIndex,
   onRemove,
   onClear,
+  onToggleLike,
+  onOpenArtist,
 }) {
   useEffect(() => {
     if (!open) return undefined;
@@ -40,7 +43,7 @@ export default function QueuePanel({
         role="dialog"
         aria-modal="true"
         aria-label="Playback queue"
-        className="glass-panel absolute right-0 top-0 flex h-full w-full max-w-md flex-col border-l border-white/10 bg-[#0a0a0a]/95 shadow-[-30px_0_80px_rgba(0,0,0,0.6)] animate-fade-in"
+        className="absolute right-0 top-0 flex h-full w-full max-w-md flex-col border-l border-white/[0.1] bg-[#0b0b0f]/98 shadow-[-24px_0_72px_rgba(0,0,0,0.7)] backdrop-blur-xl animate-fade-in"
       >
         <div className="flex shrink-0 items-center justify-between border-b border-white/5 px-5 py-5 sm:px-6">
           <div className="flex items-center gap-3">
@@ -78,7 +81,18 @@ export default function QueuePanel({
                 <div className="min-w-0 flex-1">
                   <p className="line-clamp-2 text-sm font-bold leading-snug text-white">{currentTitle}</p>
                   <p className="mt-1 truncate text-[10px] font-bold uppercase tracking-wider text-fuchsia-400/80">
-                    {currentChannel || 'Unknown channel'}
+                    {currentSong && onOpenArtist && currentChannel ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenArtist(currentSong)}
+                        aria-label={`Open artist profile for ${currentChannel}`}
+                        className="max-w-full truncate rounded text-left transition-colors hover:text-fuchsia-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
+                      >
+                        {currentChannel}
+                      </button>
+                    ) : (
+                      currentChannel || 'Unknown channel'
+                    )}
                   </p>
                 </div>
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-fuchsia-500/15 text-fuchsia-300" aria-label={isPlaying ? 'Playing' : 'Paused'}>
@@ -92,6 +106,20 @@ export default function QueuePanel({
                     <Play size={14} className="ml-0.5 fill-current" aria-hidden="true" />
                   )}
                 </span>
+                <button
+                  type="button"
+                  onClick={() => onToggleLike?.(currentSong)}
+                  aria-label={likedSongs[currentSong.videoId] ? 'Remove from liked songs' : 'Add to liked songs'}
+                  aria-pressed={Boolean(likedSongs[currentSong.videoId])}
+                  title={likedSongs[currentSong.videoId] ? 'Remove from liked songs' : 'Add to liked songs'}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
+                >
+                  <Heart
+                    size={16}
+                    aria-hidden="true"
+                    className={likedSongs[currentSong.videoId] ? 'fill-fuchsia-500 text-fuchsia-500' : ''}
+                  />
+                </button>
                 <button
                   type="button"
                   onClick={() => onRemove(currentIndex)}
@@ -159,6 +187,20 @@ export default function QueuePanel({
                               {durationLabel && <span className="shrink-0 text-zinc-600">{durationLabel}</span>}
                             </p>
                           </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onToggleLike?.(song)}
+                          aria-label={likedSongs[song.videoId] ? `Remove ${title} from liked songs` : `Add ${title} to liked songs`}
+                          aria-pressed={Boolean(likedSongs[song.videoId])}
+                          title={likedSongs[song.videoId] ? 'Remove from liked songs' : 'Add to liked songs'}
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-600 transition-colors hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
+                        >
+                          <Heart
+                            size={15}
+                            aria-hidden="true"
+                            className={likedSongs[song.videoId] ? 'fill-fuchsia-500 text-fuchsia-500' : ''}
+                          />
                         </button>
                         <button
                           type="button"

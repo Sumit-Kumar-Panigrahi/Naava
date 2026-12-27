@@ -1,7 +1,20 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Clock, Sparkles, X } from 'lucide-react';
+import { syncStatusLabel } from '../lib/cloud.js';
 
-function AvailabilityNotice({ children }) {
+const inputClass =
+  'w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white placeholder:text-zinc-500 transition-colors focus:border-fuchsia-500/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400';
+const primaryButtonClass =
+  'w-full rounded-full bg-white py-3 font-bold text-zinc-950 transition-colors hover:bg-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-300 disabled:cursor-not-allowed disabled:opacity-60';
+const linkButtonClass =
+  'font-bold text-fuchsia-400 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400';
+
+const disabledInputClass =
+  'w-full cursor-not-allowed rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-zinc-400 opacity-70 focus:outline-none';
+const disabledButtonClass =
+  'w-full cursor-not-allowed rounded-xl bg-gradient-to-r from-fuchsia-600/50 to-violet-600/50 py-3 font-bold text-white/70';
+
+function AvailabilityNotice({ heading = 'Coming soon', children }) {
   return (
     <div
       role="note"
@@ -9,19 +22,54 @@ function AvailabilityNotice({ children }) {
     >
       <p className="mb-1 flex items-center gap-2 text-[11px] font-black uppercase tracking-widest text-fuchsia-300">
         <Clock size={14} aria-hidden="true" />
-        Coming soon
+        {heading}
       </p>
       <p className="text-sm font-medium leading-relaxed text-zinc-300">{children}</p>
     </div>
   );
 }
 
-const disabledInputClass =
-  'w-full cursor-not-allowed rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-zinc-400 opacity-70 focus:outline-none';
-const disabledButtonClass =
-  'w-full cursor-not-allowed rounded-xl bg-gradient-to-r from-fuchsia-600/50 to-violet-600/50 py-3 font-bold text-white/70';
+function FormMessages({ error, notice }) {
+  if (error) {
+    return (
+      <p
+        role="alert"
+        className="mb-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm font-medium text-red-200"
+      >
+        {error}
+      </p>
+    );
+  }
+  if (notice) {
+    return (
+      <p
+        role="status"
+        className="mb-4 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-3 text-sm font-medium text-emerald-200"
+      >
+        {notice}
+      </p>
+    );
+  }
+  return null;
+}
 
-export default function AccountModals({ activeModal, onClose, onSwitchModal }) {
+export default function AccountModals({
+  activeModal,
+  onClose,
+  onSwitchModal,
+  configured = false,
+  unavailable = false,
+  user = null,
+  notice = '',
+  recoveryMode = false,
+  syncState,
+  onLogin,
+  onSignup,
+  onRecover,
+  onUpdatePassword,
+  onLogout,
+  onClearNotice,
+}) {
   useEffect(() => {
     if (!activeModal) return undefined;
     const handleKeyDown = (event) => {
@@ -33,6 +81,8 @@ export default function AccountModals({ activeModal, onClose, onSwitchModal }) {
 
   if (!activeModal) return null;
 
+  const isConfigured = Boolean(configured);
+
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-md" onClick={onClose} aria-hidden="true" />
@@ -41,7 +91,7 @@ export default function AccountModals({ activeModal, onClose, onSwitchModal }) {
         role="dialog"
         aria-modal="true"
         aria-label="Account and membership"
-        className="relative w-full max-w-md rounded-[32px] border border-white/10 bg-[#111]/85 p-8 shadow-2xl glass-card animate-scale-up"
+        className="relative max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-white/[0.1] bg-[#0e0e12]/95 p-8 shadow-2xl backdrop-blur-xl animate-scale-up"
       >
         <button
           type="button"
@@ -52,25 +102,101 @@ export default function AccountModals({ activeModal, onClose, onSwitchModal }) {
           <X size={20} aria-hidden="true" />
         </button>
 
-        {activeModal === 'login' && <LoginModal onSwitchModal={onSwitchModal} />}
-        {activeModal === 'forgot' && <ForgotModal onSwitchModal={onSwitchModal} />}
-        {activeModal === 'signup' && <SignupModal onSwitchModal={onSwitchModal} />}
+        {activeModal === 'login' &&
+          (isConfigured ? (
+            user ? (
+              <SignedInPanel
+                user={user}
+                syncState={syncState}
+                onLogout={onLogout}
+                onClose={onClose}
+              />
+            ) : (
+              <LoginForm
+                onLogin={onLogin}
+                onClose={onClose}
+                onSwitchModal={onSwitchModal}
+                notice={notice}
+                onClearNotice={onClearNotice}
+              />
+            )
+          ) : (
+            <LoginPlaceholder unavailable={unavailable} onSwitchModal={onSwitchModal} />
+          ))}
+
+        {activeModal === 'forgot' &&
+          (isConfigured ? (
+            recoveryMode ? (
+              <UpdatePasswordForm
+                onUpdatePassword={onUpdatePassword}
+                onClose={onClose}
+                notice={notice}
+                onClearNotice={onClearNotice}
+              />
+            ) : user ? (
+              <SignedInPanel
+                user={user}
+                syncState={syncState}
+                onLogout={onLogout}
+                onClose={onClose}
+              />
+            ) : (
+              <RecoverForm
+                onRecover={onRecover}
+                onSwitchModal={onSwitchModal}
+                notice={notice}
+                onClearNotice={onClearNotice}
+              />
+            )
+          ) : (
+            <ForgotPlaceholder unavailable={unavailable} onSwitchModal={onSwitchModal} />
+          ))}
+
+        {activeModal === 'signup' &&
+          (isConfigured ? (
+            user ? (
+              <SignedInPanel
+                user={user}
+                syncState={syncState}
+                onLogout={onLogout}
+                onClose={onClose}
+              />
+            ) : (
+              <SignupForm
+                onSignup={onSignup}
+                onClose={onClose}
+                onSwitchModal={onSwitchModal}
+                notice={notice}
+                onClearNotice={onClearNotice}
+              />
+            )
+          ) : (
+            <SignupPlaceholder unavailable={unavailable} onSwitchModal={onSwitchModal} />
+          ))}
+
         {activeModal === 'upgrade' && <UpgradeModal />}
       </div>
     </div>
   );
 }
 
-function LoginModal({ onSwitchModal }) {
+function LoginPlaceholder({ unavailable = false, onSwitchModal }) {
   return (
     <div>
       <h3 className="mb-2 text-2xl font-black">Welcome Back</h3>
       <p className="mb-5 text-sm text-zinc-400">Log in to Naava to sync your library.</p>
 
-      <AvailabilityNotice>
-        Login is not available yet. Accounts and cloud sync are still in development. Your liked songs,
-        search history, and recently played tracks are saved on this device only.
-      </AvailabilityNotice>
+      {unavailable ? (
+        <AvailabilityNotice heading="Temporarily unavailable">
+          The account service is temporarily unavailable. Please try again shortly. Your liked songs,
+          search history, and recently played tracks are still saved on this device only.
+        </AvailabilityNotice>
+      ) : (
+        <AvailabilityNotice>
+          Login is not available yet. Accounts and cloud sync are still in development. Your liked songs,
+          search history, and recently played tracks are saved on this device only.
+        </AvailabilityNotice>
+      )}
 
       <div className="space-y-4">
         <input
@@ -94,7 +220,7 @@ function LoginModal({ onSwitchModal }) {
             <button
               type="button"
               onClick={() => onSwitchModal('forgot')}
-              className="text-[11px] font-bold text-fuchsia-400 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
+              className={`text-[11px] ${linkButtonClass}`}
             >
               Forgot Password?
             </button>
@@ -110,7 +236,7 @@ function LoginModal({ onSwitchModal }) {
         <button
           type="button"
           onClick={() => onSwitchModal('signup')}
-          className="font-bold text-fuchsia-400 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
+          className={`text-xs ${linkButtonClass}`}
         >
           Sign up
         </button>
@@ -119,16 +245,23 @@ function LoginModal({ onSwitchModal }) {
   );
 }
 
-function ForgotModal({ onSwitchModal }) {
+function ForgotPlaceholder({ unavailable = false, onSwitchModal }) {
   return (
     <div>
       <h3 className="mb-2 text-2xl font-black">Reset Password</h3>
       <p className="mb-5 text-sm text-zinc-400">Recover access to your Naava account.</p>
 
-      <AvailabilityNotice>
-        Password reset is unavailable because Naava accounts are not supported yet. No reset request
-        has been sent.
-      </AvailabilityNotice>
+      {unavailable ? (
+        <AvailabilityNotice heading="Temporarily unavailable">
+          Password reset is temporarily unavailable because the account service cannot be reached. No
+          reset request has been sent.
+        </AvailabilityNotice>
+      ) : (
+        <AvailabilityNotice>
+          Password reset is unavailable because Naava accounts are not supported yet. No reset request
+          has been sent.
+        </AvailabilityNotice>
+      )}
 
       <div className="space-y-4">
         <input
@@ -164,7 +297,7 @@ function ForgotModal({ onSwitchModal }) {
         <button
           type="button"
           onClick={() => onSwitchModal('login')}
-          className="font-bold text-fuchsia-400 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
+          className={`text-xs ${linkButtonClass}`}
         >
           Back to login
         </button>
@@ -173,16 +306,23 @@ function ForgotModal({ onSwitchModal }) {
   );
 }
 
-function SignupModal({ onSwitchModal }) {
+function SignupPlaceholder({ unavailable = false, onSwitchModal }) {
   return (
     <div>
       <h3 className="mb-2 text-2xl font-black">Join Naava</h3>
       <p className="mb-5 text-sm text-zinc-400">Create an account to save your favorite tracks.</p>
 
-      <AvailabilityNotice>
-        Sign up is not available yet. Account creation and cloud library sync are still in development.
-        No account has been created.
-      </AvailabilityNotice>
+      {unavailable ? (
+        <AvailabilityNotice heading="Temporarily unavailable">
+          Sign up is temporarily unavailable because the account service cannot be reached. No account
+          has been created.
+        </AvailabilityNotice>
+      ) : (
+        <AvailabilityNotice>
+          Sign up is not available yet. Account creation and cloud library sync are still in development.
+          No account has been created.
+        </AvailabilityNotice>
+      )}
 
       <div className="space-y-4">
         <input
@@ -219,11 +359,471 @@ function SignupModal({ onSwitchModal }) {
         <button
           type="button"
           onClick={() => onSwitchModal('login')}
-          className="font-bold text-fuchsia-400 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
+          className={`text-xs ${linkButtonClass}`}
         >
           Log in
         </button>
       </p>
+    </div>
+  );
+}
+
+function LoginForm({ onLogin, onClose, onSwitchModal, notice, onClearNotice }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (submitting) return;
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !password) {
+      setError('Enter your email address and password.');
+      return;
+    }
+    setSubmitting(true);
+    setError('');
+    onClearNotice?.();
+    try {
+      const result = await onLogin({ email: trimmedEmail, password });
+      if (result?.ok) {
+        onClose();
+        return;
+      }
+      setError(result?.error || 'Could not log in. Please try again.');
+    } catch {
+      setError('Could not log in. Please try again.');
+    }
+    setSubmitting(false);
+  };
+
+  return (
+    <div>
+      <h3 className="mb-2 text-2xl font-black">Welcome Back</h3>
+      <p className="mb-5 text-sm text-zinc-400">
+        Log in to sync your liked songs, playlists, and listening history across devices.
+      </p>
+
+      <FormMessages error={error} notice={notice} />
+
+      <form className="space-y-4" onSubmit={handleSubmit} noValidate>
+        <input
+          type="email"
+          placeholder="Email Address"
+          autoComplete="email"
+          aria-label="Email address"
+          value={email}
+          onChange={(event) => {
+            setEmail(event.target.value);
+            if (error) setError('');
+            onClearNotice?.();
+          }}
+          className={inputClass}
+        />
+        <div>
+          <input
+            type="password"
+            placeholder="Password"
+            autoComplete="current-password"
+            aria-label="Password"
+            value={password}
+            onChange={(event) => {
+              setPassword(event.target.value);
+              if (error) setError('');
+            }}
+            className={inputClass}
+          />
+          <div className="mt-2 text-right">
+            <button
+              type="button"
+              onClick={() => onSwitchModal('forgot')}
+              className={`text-[11px] ${linkButtonClass}`}
+            >
+              Forgot Password?
+            </button>
+          </div>
+        </div>
+        <button
+          type="submit"
+          disabled={submitting}
+          aria-busy={submitting}
+          className={primaryButtonClass}
+        >
+          {submitting ? 'Logging in…' : 'Log in'}
+        </button>
+      </form>
+
+      <p className="mt-6 text-center text-xs text-zinc-500">
+        Don&apos;t have an account?{' '}
+        <button
+          type="button"
+          onClick={() => onSwitchModal('signup')}
+          className={`text-xs ${linkButtonClass}`}
+        >
+          Sign up
+        </button>
+      </p>
+    </div>
+  );
+}
+
+function SignupForm({ onSignup, onClose, onSwitchModal }) {
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [confirmationEmail, setConfirmationEmail] = useState('');
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (submitting) return;
+    const trimmedName = fullName.trim();
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedName) {
+      setError('Enter your name.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError('Enter a valid email address.');
+      return;
+    }
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters long.');
+      return;
+    }
+    setSubmitting(true);
+    setError('');
+    try {
+      const result = await onSignup({ fullName: trimmedName, email: trimmedEmail, password });
+      if (result?.ok && result.user) {
+        onClose();
+        return;
+      }
+      if (result?.ok && result.requiresEmailConfirmation) {
+        setConfirmationEmail(trimmedEmail);
+        setPassword('');
+        return;
+      }
+      setError(result?.error || 'Could not create your account. Please try again.');
+    } catch {
+      setError('Could not create your account. Please try again.');
+    }
+    setSubmitting(false);
+  };
+
+  if (confirmationEmail) {
+    return (
+      <div>
+        <h3 className="mb-2 text-2xl font-black">Check Your Email</h3>
+        <p className="mb-5 text-sm text-zinc-400">
+          We sent a confirmation link to <span className="font-semibold text-zinc-200">{confirmationEmail}</span>.
+          Confirm your email address, then return to log in. Your local library stays on this device until
+          your first sync.
+        </p>
+        <button
+          type="button"
+          onClick={() => onSwitchModal('login')}
+          className={primaryButtonClass}
+        >
+          Back to login
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <h3 className="mb-2 text-2xl font-black">Join Naava</h3>
+      <p className="mb-5 text-sm text-zinc-400">
+        Create an account to back up and sync your library across devices.
+      </p>
+
+      <FormMessages error={error} />
+
+      <form className="space-y-4" onSubmit={handleSubmit} noValidate>
+        <input
+          type="text"
+          placeholder="Full Name"
+          autoComplete="name"
+          aria-label="Full name"
+          value={fullName}
+          onChange={(event) => {
+            setFullName(event.target.value);
+            if (error) setError('');
+          }}
+          className={inputClass}
+        />
+        <input
+          type="email"
+          placeholder="Email Address"
+          autoComplete="email"
+          aria-label="Email address"
+          value={email}
+          onChange={(event) => {
+            setEmail(event.target.value);
+            if (error) setError('');
+          }}
+          className={inputClass}
+        />
+        <input
+          type="password"
+          placeholder="Create Password"
+          autoComplete="new-password"
+          aria-label="Create password"
+          value={password}
+          onChange={(event) => {
+            setPassword(event.target.value);
+            if (error) setError('');
+          }}
+          className={inputClass}
+        />
+        <p className="text-[11px] text-zinc-500">Use at least 8 characters for your password.</p>
+        <button
+          type="submit"
+          disabled={submitting}
+          aria-busy={submitting}
+          className={primaryButtonClass}
+        >
+          {submitting ? 'Creating account…' : 'Create account'}
+        </button>
+      </form>
+
+      <p className="mt-6 text-center text-xs text-zinc-500">
+        Already have an account?{' '}
+        <button
+          type="button"
+          onClick={() => onSwitchModal('login')}
+          className={`text-xs ${linkButtonClass}`}
+        >
+          Log in
+        </button>
+      </p>
+    </div>
+  );
+}
+
+function RecoverForm({ onRecover, onSwitchModal, notice, onClearNotice }) {
+  const [email, setEmail] = useState('');
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (submitting) return;
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError('Enter a valid email address.');
+      return;
+    }
+    setSubmitting(true);
+    setError('');
+    setMessage('');
+    onClearNotice?.();
+    try {
+      const result = await onRecover({ email: trimmedEmail });
+      if (result?.ok) {
+        setMessage(
+          result.message ||
+            'If an account exists for that email, a password reset link has been sent.',
+        );
+        return;
+      }
+      setError(result?.error || 'Could not send a reset email. Please try again.');
+    } catch {
+      setError('Could not send a reset email. Please try again.');
+    }
+    setSubmitting(false);
+  };
+
+  const handleEmailChange = (event) => {
+    setEmail(event.target.value);
+    if (error) setError('');
+    if (message) setMessage('');
+    onClearNotice?.();
+  };
+
+  return (
+    <div>
+      <h3 className="mb-2 text-2xl font-black">Reset Password</h3>
+      <p className="mb-5 text-sm text-zinc-400">
+        Enter your account email and we&apos;ll send a password reset link if an account exists.
+      </p>
+
+      <FormMessages error={error} notice={message || notice} />
+
+      <form className="space-y-4" onSubmit={handleSubmit} noValidate>
+        <input
+          type="email"
+          placeholder="Email Address"
+          autoComplete="email"
+          aria-label="Email address"
+          value={email}
+          onChange={handleEmailChange}
+          className={inputClass}
+        />
+        <button
+          type="submit"
+          disabled={submitting}
+          aria-busy={submitting}
+          className={primaryButtonClass}
+        >
+          {submitting ? 'Sending…' : 'Send reset link'}
+        </button>
+      </form>
+
+      <p className="mt-6 text-center text-xs text-zinc-500">
+        <button
+          type="button"
+          onClick={() => onSwitchModal('login')}
+          className={`text-xs ${linkButtonClass}`}
+        >
+          Back to login
+        </button>
+      </p>
+    </div>
+  );
+}
+
+function UpdatePasswordForm({ onUpdatePassword, onClose, notice, onClearNotice }) {
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (submitting) return;
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters long.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+    setSubmitting(true);
+    setError('');
+    onClearNotice?.();
+    try {
+      const result = await onUpdatePassword({ password });
+      if (result?.ok) {
+        onClose();
+        return;
+      }
+      setError(result?.error || 'Could not update your password. Please try again.');
+    } catch {
+      setError('Could not update your password. Please try again.');
+    }
+    setSubmitting(false);
+  };
+
+  return (
+    <div>
+      <h3 className="mb-2 text-2xl font-black">Set a New Password</h3>
+      <p className="mb-5 text-sm text-zinc-400">
+        Your reset link was verified. Choose a new password for your Naava account.
+      </p>
+
+      <FormMessages error={error} notice={notice} />
+
+      <form className="space-y-4" onSubmit={handleSubmit} noValidate>
+        <input
+          type="password"
+          placeholder="New Password"
+          autoComplete="new-password"
+          aria-label="New password"
+          value={password}
+          onChange={(event) => {
+            setPassword(event.target.value);
+            if (error) setError('');
+          }}
+          className={inputClass}
+        />
+        <input
+          type="password"
+          placeholder="Confirm New Password"
+          autoComplete="new-password"
+          aria-label="Confirm new password"
+          value={confirmPassword}
+          onChange={(event) => {
+            setConfirmPassword(event.target.value);
+            if (error) setError('');
+          }}
+          className={inputClass}
+        />
+        <p className="text-[11px] text-zinc-500">Use at least 8 characters for your password.</p>
+        <button
+          type="submit"
+          disabled={submitting}
+          aria-busy={submitting}
+          className={primaryButtonClass}
+        >
+          {submitting ? 'Updating…' : 'Update password'}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function SignedInPanel({ user, syncState, onLogout, onClose }) {
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleLogout = async () => {
+    if (submitting) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      const result = await onLogout?.();
+      if (result?.ok) {
+        onClose();
+        return;
+      }
+      setError(result?.error || 'Could not log out. Please try again.');
+    } catch {
+      setError('Could not log out. Please try again.');
+    }
+    setSubmitting(false);
+  };
+
+  return (
+    <div>
+      <h3 className="mb-2 text-2xl font-black">You&apos;re Signed In</h3>
+      <p className="mb-5 text-sm text-zinc-400">
+        Signed in as <span className="font-semibold text-zinc-200">{user?.displayName || 'Listener'}</span>
+        {user?.email ? <> ({user.email})</> : null}.
+      </p>
+
+      <FormMessages error={error} />
+
+      <div className="mb-5 rounded-2xl border border-white/10 bg-white/5 p-4 text-left">
+        <p className="text-[10px] font-bold uppercase tracking-widest text-zinc-500">Cloud library</p>
+        <p className="mt-1 text-sm font-semibold text-zinc-200">{syncStatusLabel(syncState)}</p>
+        {syncState?.error ? (
+          <p className="mt-1 text-xs text-zinc-400">{syncState.error}</p>
+        ) : (
+          <p className="mt-1 text-xs text-zinc-400">
+            Your likes, playlists, and recently played tracks are reconciled with this account.
+          </p>
+        )}
+      </div>
+
+      <div className="space-y-3">
+        <button
+          type="button"
+          onClick={handleLogout}
+          disabled={submitting}
+          className="w-full rounded-xl border border-white/10 bg-white/5 py-3 text-sm font-bold text-zinc-200 transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 disabled:opacity-60"
+        >
+          {submitting ? 'Logging out…' : 'Log out'}
+        </button>
+        <button type="button" onClick={onClose} className={primaryButtonClass}>
+          Close
+        </button>
+      </div>
     </div>
   );
 }

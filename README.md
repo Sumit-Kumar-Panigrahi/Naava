@@ -28,6 +28,10 @@ Open `http://localhost:5173` and you're good.
 
 > You'll need Node.js v18 or higher. If `npm run dev` throws an error, that's probably why.
 
+### Accounts and cloud sync (optional)
+
+Naava works without any account setup: likes, playlists, and recently played tracks stay in your browser's local storage, and account buttons show honest placeholders. To enable real authentication and cross-device library sync with Supabase, configure the server-only environment variables from `.env.example` and run `supabase/schema.sql` in your Supabase project. See **[docs/phase6-auth-cloud-sync.md](docs/phase6-auth-cloud-sync.md)** for architecture, env vars, schema/RLS, setup, and limitations. Never put Supabase keys or `YOUTUBE_API_KEY` in `VITE_` variables.
+
 ---
 
 ## 📂 How the code is organized

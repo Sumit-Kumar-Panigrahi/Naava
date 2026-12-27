@@ -3,11 +3,11 @@ import SongCard from './SongCard.jsx';
 
 function SkeletonCard() {
   return (
-    <div className="glass-card rounded-3xl p-3" aria-hidden="true">
-      <div className="aspect-video animate-pulse rounded-2xl bg-white/[0.06]" />
-      <div className="space-y-2.5 px-1 pb-2 pt-4">
-        <div className="h-4 w-11/12 animate-pulse rounded-full bg-white/[0.06]" />
-        <div className="h-4 w-2/3 animate-pulse rounded-full bg-white/[0.06]" />
+    <div className="glass-card rounded-2xl p-2.5" aria-hidden="true">
+      <div className="aspect-video animate-pulse rounded-xl bg-white/[0.06]" />
+      <div className="space-y-2 px-1 pb-2 pt-3">
+        <div className="h-3.5 w-11/12 animate-pulse rounded-full bg-white/[0.06]" />
+        <div className="h-3.5 w-2/3 animate-pulse rounded-full bg-white/[0.06]" />
         <div className="h-2.5 w-1/3 animate-pulse rounded-full bg-white/[0.04]" />
       </div>
       <div className="mt-2 flex items-center justify-end gap-1 px-1">
@@ -31,13 +31,15 @@ export default function ResultsGrid({
   onToggleLike,
   onAddToQueue,
   onPlayNext,
+  onAddToPlaylist,
+  onOpenArtist,
   showDates = false,
   emptyTitle,
   emptyMessage,
   emptyHint,
   skeletonCount = 10,
 }) {
-  const gridClasses = 'grid grid-cols-1 gap-5 sm:grid-cols-2 md:gap-6 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5';
+  const gridClasses = 'grid grid-cols-1 gap-4 sm:grid-cols-2 md:gap-5 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5';
 
   if (isLoading) {
     return (
@@ -63,7 +65,7 @@ export default function ResultsGrid({
           <button
             type="button"
             onClick={onRetry}
-            className="mt-6 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-fuchsia-600 to-violet-600 px-5 py-2.5 text-sm font-bold text-white shadow-lg shadow-fuchsia-500/20 transition-transform hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-300 active:scale-95"
+            className="mt-6 inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-sm font-bold text-zinc-950 transition-colors hover:bg-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-300"
           >
             <RefreshCw size={15} aria-hidden="true" />
             Try again
@@ -97,6 +99,8 @@ export default function ResultsGrid({
           onToggleLike={onToggleLike}
           onAddToQueue={onAddToQueue}
           onPlayNext={onPlayNext}
+          onAddToPlaylist={onAddToPlaylist}
+          onOpenArtist={onOpenArtist}
           showDate={showDates}
           animationDelay={Math.min(index, 10) * 45}
         />

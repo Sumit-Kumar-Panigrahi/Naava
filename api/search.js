@@ -12,6 +12,7 @@ const DEFAULT_UPSTREAM_TIMEOUT_MS = 8000;
 const SUCCESS_CACHE_CONTROL = 'public, max-age=60, s-maxage=300, stale-while-revalidate=600';
 
 const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
+const CHANNEL_ID_PATTERN = /^UC[A-Za-z0-9_-]{22}$/;
 const DEPLOYMENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
 // Only these query keys are accepted. `dpl` is an optional Vercel deployment
@@ -198,12 +199,16 @@ function normalizeItems(data) {
         thumbnails.medium?.url ||
         thumbnails.default?.url ||
         '';
+      const channelId = typeof snippet.channelId === 'string' && CHANNEL_ID_PATTERN.test(snippet.channelId)
+        ? snippet.channelId
+        : null;
 
       return {
         videoId,
         title: snippet.title,
         thumbnail: typeof thumbnailUrl === 'string' ? thumbnailUrl : '',
         channel,
+        channelId,
         publishedAt: normalizePublishedAt(snippet.publishedAt),
         durationSeconds: null,
       };

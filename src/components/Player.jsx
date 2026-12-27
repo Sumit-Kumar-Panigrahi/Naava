@@ -39,6 +39,7 @@ export default function Player({
   onDismissMini,
   likedSongs = {},
   onToggleLike,
+  onOpenArtist,
 }) {
   const {
     hostRef,
@@ -172,7 +173,18 @@ export default function Player({
               <div className="min-w-0 flex-1">
                 <h2 className="player-title mb-1 line-clamp-2 text-xl font-black leading-tight text-glow md:text-3xl">{title}</h2>
                 <p className="player-channel truncate text-[11px] font-black uppercase tracking-[3px] text-fuchsia-500 md:text-sm">
-                  {channel}
+                  {channel && onOpenArtist && currentSong ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenArtist(currentSong)}
+                      aria-label={`Open artist profile for ${channel}`}
+                      className="max-w-full truncate rounded text-left transition-colors hover:text-fuchsia-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
+                    >
+                      {channel}
+                    </button>
+                  ) : (
+                    channel
+                  )}
                 </p>
               </div>
               <button
@@ -315,11 +327,11 @@ export default function Player({
 
       {/* Mini player */}
       {!overlayOpen && currentSong && isMiniVisible && (
-        <div className="pointer-events-none fixed bottom-3 left-0 right-0 z-50 px-3 sm:bottom-8 sm:px-4 lg:left-72 lg:px-8">
+        <div className="pointer-events-none fixed bottom-0 left-0 right-0 z-50 lg:left-64">
           <div
             role="region"
             aria-label="Mini player"
-            className="relative mx-auto flex w-full max-w-5xl items-center justify-between gap-2 overflow-hidden rounded-[26px] border-white/10 glass-panel p-2 shadow-[0_30px_100px_rgba(0,0,0,0.8)] pointer-events-auto animate-fade-in sm:rounded-[32px]"
+            className="pointer-events-auto relative flex w-full items-center justify-between gap-2 overflow-hidden border-t border-white/[0.1] bg-[#0b0b0f]/95 px-3 py-2.5 shadow-[0_-12px_40px_rgba(0,0,0,0.65)] backdrop-blur-xl animate-fade-in sm:px-5 lg:px-8"
           >
             <div
               className="absolute left-0 top-0 h-0.5 rounded-full bg-gradient-to-r from-fuchsia-500 to-violet-500 transition-[width] duration-500"
@@ -374,7 +386,7 @@ export default function Player({
                 />
               </button>
 
-              <div className="flex items-center gap-1 rounded-full border border-white/5 bg-white/5 px-2 py-1 sm:gap-3 sm:px-4 sm:py-2">
+              <div className="flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-1 sm:gap-2.5 sm:px-3 sm:py-1.5">
                 <button
                   type="button"
                   onClick={previous}

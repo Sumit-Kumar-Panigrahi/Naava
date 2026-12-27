@@ -2,17 +2,36 @@ import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import searchHandler from './api/search.js'
+import artistHandler from './api/artist.js'
+import syncHandler from './api/sync.js'
+import { createAuthHandlers } from './api/_lib/auth.js'
+
+const authHandlers = createAuthHandlers()
 
 function createApiMiddleware() {
+  const routes = [
+    { prefix: '/api/search', handler: searchHandler, label: '[api/search]' },
+    { prefix: '/api/artist', handler: artistHandler, label: '[api/artist]' },
+    { prefix: '/api/auth/session', handler: authHandlers.session, label: '[api/auth/session]' },
+    { prefix: '/api/auth/login', handler: authHandlers.login, label: '[api/auth/login]' },
+    { prefix: '/api/auth/signup', handler: authHandlers.signup, label: '[api/auth/signup]' },
+    { prefix: '/api/auth/logout', handler: authHandlers.logout, label: '[api/auth/logout]' },
+    { prefix: '/api/auth/recover', handler: authHandlers.recover, label: '[api/auth/recover]' },
+    { prefix: '/api/auth/password', handler: authHandlers.password, label: '[api/auth/password]' },
+    { prefix: '/api/auth/callback', handler: authHandlers.callback, label: '[api/auth/callback]' },
+    { prefix: '/api/sync', handler: syncHandler, label: '[api/sync]' },
+  ]
+
   return (req, res, next) => {
     const url = req.url || ''
-    if (url !== '/api/search' && !url.startsWith('/api/search?')) {
+    const route = routes.find(({ prefix }) => url === prefix || url.startsWith(`${prefix}?`))
+    if (!route) {
       next()
       return
     }
 
-    Promise.resolve(searchHandler(req, res)).catch(() => {
-      console.error('[api/search] Unhandled server error')
+    Promise.resolve(route.handler(req, res)).catch(() => {
+      console.error(`${route.label} Unhandled server error`)
       if (!res.headersSent) {
         res.statusCode = 500
         res.setHeader('Content-Type', 'application/json; charset=utf-8')
@@ -28,8 +47,10 @@ function createApiMiddleware() {
 export default defineConfig(({ command, mode }) => {
   if (command === 'serve' || command === 'preview') {
     const env = loadEnv(mode, process.cwd(), '')
-    if (!process.env.YOUTUBE_API_KEY && env.YOUTUBE_API_KEY) {
-      process.env.YOUTUBE_API_KEY = env.YOUTUBE_API_KEY
+    for (const key of ['YOUTUBE_API_KEY', 'SUPABASE_URL', 'SUPABASE_ANON_KEY', 'APP_ORIGIN']) {
+      if (!process.env[key] && env[key]) {
+        process.env[key] = env[key]
+      }
     }
   }
 
