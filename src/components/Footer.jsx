@@ -1,7 +1,7 @@
 const EXPLORE_LINKS = ['Discover', 'Trending', 'New Releases', 'Charts'];
 const LIBRARY_LINKS = ['Liked Songs', 'Recently Played', 'Playlists'];
 
-export default function Footer({ onNavigate, hasMiniPlayer = false }) {
+export default function Footer({ onNavigate, hasMiniPlayer = false, showLibrary = false }) {
   return (
     <footer
       aria-label="Site footer"
@@ -44,24 +44,26 @@ export default function Footer({ onNavigate, hasMiniPlayer = false }) {
           </ul>
         </div>
 
-        <div className="min-w-0">
-          <h2 className="mb-3.5 text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">
-            Your Library
-          </h2>
-          <ul className="space-y-2 sm:space-y-2.5">
-            {LIBRARY_LINKS.map((item) => (
-              <li key={item}>
-                <button
-                  type="button"
-                  onClick={() => onNavigate(item)}
-                  className="block max-w-full text-left text-sm font-medium leading-5 text-zinc-400 transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
-                >
-                  {item}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
+        {showLibrary && (
+          <div className="min-w-0">
+            <h2 className="mb-3.5 text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">
+              Your Library
+            </h2>
+            <ul className="space-y-2 sm:space-y-2.5">
+              {LIBRARY_LINKS.map((item) => (
+                <li key={item}>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(item)}
+                    className="block max-w-full text-left text-sm font-medium leading-5 text-zinc-400 transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
+                  >
+                    {item}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
 
       <div className="mx-auto mt-8 flex max-w-[1440px] flex-col gap-2 border-t border-white/[0.06] pt-6 text-xs leading-5 text-zinc-500 sm:mt-10 sm:flex-row sm:items-center sm:justify-between sm:gap-4">

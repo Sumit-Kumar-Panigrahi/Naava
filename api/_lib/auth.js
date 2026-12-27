@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto';
 import {
   createRateLimiter,
   firstHeader,
@@ -5,9 +6,13 @@ import {
   hasJsonContentType,
   hasOnlyKeys,
   isOriginAllowed,
+  isSecureRequest,
+  parseCookies,
   readJsonBody,
   sendError,
   sendJson,
+  sendRedirect,
+  serializeCookie,
 } from './http.js';
 import {
   applySetCookies,
@@ -23,6 +28,10 @@ import {
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ALLOWED_CALLBACK_TYPES = new Set(['signup', 'recovery', 'magiclink', 'email', 'invite']);
+const OAUTH_VERIFIER_COOKIE = 'naava_oauth_verifier';
+const OAUTH_CALLBACK_PATH = '/api/auth/callback';
+const OAUTH_VERIFIER_MAX_AGE = 10 * 60;
+const OAUTH_VERIFIER_PATTERN = /^[A-Za-z0-9_-]{43,128}$/;
 
 function hasControlCharacters(value) {
   for (let index = 0; index < value.length; index += 1) {
@@ -92,6 +101,12 @@ function getAppOrigin(env) {
   } catch {
     return '';
   }
+}
+
+function buildOAuthAppUrl(appOrigin, marker = '') {
+  const base = new URL(`${appOrigin}/`);
+  if (marker) base.searchParams.set('auth_error', marker);
+  return base.toString();
 }
 
 function responseText(data) {
@@ -802,8 +817,168 @@ export function createAuthHandlers(options = {}) {
     }
   }
 
+  function oauthVerifierCookie(req, verifier) {
+    return serializeCookie(OAUTH_VERIFIER_COOKIE, verifier, {
+      maxAge: verifier ? OAUTH_VERIFIER_MAX_AGE : 0,
+      secure: isSecureRequest(req),
+      path: OAUTH_CALLBACK_PATH,
+    });
+  }
+
+  function redirectOAuthFailure(req, res, appOrigin, marker) {
+    sendRedirect(res, buildOAuthAppUrl(appOrigin, marker), {
+      'Set-Cookie': [oauthVerifierCookie(req, '')],
+    });
+  }
+
+  async function google(req, res) {
+    try {
+      if (!preflight(req, res, { method: 'GET', json: false })) return;
+      const config = getSupabaseConfig(env);
+      const appOrigin = getAppOrigin(env);
+      if (!config.configured || !appOrigin) {
+        sendError(res, 503, 'CONFIGURATION_ERROR', 'Google sign-in is not configured on this server.');
+        return;
+      }
+      if (!enforceRateLimit(req, res, 'oauth-start')) return;
+
+      const verifier = randomBytes(32).toString('base64url');
+      const challenge = createHash('sha256').update(verifier).digest('base64url');
+      const authorizeUrl = new URL(`${config.url}/auth/v1/authorize`);
+      authorizeUrl.searchParams.set('provider', 'google');
+      authorizeUrl.searchParams.set('redirect_to', `${appOrigin}${OAUTH_CALLBACK_PATH}`);
+      authorizeUrl.searchParams.set('code_challenge', challenge);
+      authorizeUrl.searchParams.set('code_challenge_method', 's256');
+
+      sendRedirect(res, authorizeUrl.toString(), {
+        'Set-Cookie': [oauthVerifierCookie(req, verifier)],
+      });
+    } catch {
+      logger.error('auth_google_start_error');
+      if (!res.headersSent) {
+        sendError(res, 500, 'INTERNAL_ERROR', 'An unexpected server error occurred.');
+      }
+    }
+  }
+
+  async function oauthCallback(req, res) {
+    const config = getSupabaseConfig(env);
+    const appOrigin = getAppOrigin(env);
+    if (!config.configured || !appOrigin) {
+      sendError(res, 503, 'CONFIGURATION_ERROR', 'Accounts are not configured on this server.');
+      return;
+    }
+    if (!isOriginAllowed(req)) {
+      sendError(res, 403, 'CROSS_ORIGIN_REQUEST', 'Cross-origin requests are not allowed.');
+      return;
+    }
+
+    let params;
+    try {
+      params = new URL(req.url || '/', 'http://localhost').searchParams;
+    } catch {
+      redirectOAuthFailure(req, res, appOrigin, 'google_failed');
+      return;
+    }
+
+    const queryError = (params.get('error') || '').toLowerCase();
+    const errorCode = (params.get('error_code') || '').toLowerCase();
+    const errorDescription = (params.get('error_description') || '').toLowerCase();
+    if (queryError || errorCode || errorDescription) {
+      const cancelled =
+        queryError === 'access_denied' ||
+        errorCode === 'access_denied' ||
+        errorDescription.includes('access_denied') ||
+        errorDescription.includes('cancel');
+      logger.warn('auth_oauth_callback_error', { cancelled });
+      redirectOAuthFailure(req, res, appOrigin, cancelled ? 'google_cancelled' : 'google_failed');
+      return;
+    }
+
+    const code = params.get('code') || '';
+    const verifier = parseCookies(req)[OAUTH_VERIFIER_COOKIE] || '';
+    if (
+      !OAUTH_VERIFIER_PATTERN.test(verifier) ||
+      !isTokenLike(code) ||
+      code.length > 2048
+    ) {
+      logger.warn('auth_oauth_callback_invalid', {
+        hasVerifier: Boolean(verifier),
+        hasCode: Boolean(code),
+      });
+      redirectOAuthFailure(req, res, appOrigin, 'google_failed');
+      return;
+    }
+
+    if (!enforceOAuthCallbackLimit(req)) {
+      logger.warn('auth_oauth_callback_rate_limited');
+      redirectOAuthFailure(req, res, appOrigin, 'google_failed');
+      return;
+    }
+
+    const tokenResult = await supabaseFetchJson({
+      config,
+      path: '/auth/v1/token?grant_type=pkce',
+      method: 'POST',
+      body: { auth_code: code, code_verifier: verifier },
+      fetchImpl,
+      timeoutMs,
+    });
+    if (tokenResult.networkError || !tokenResult.ok) {
+      logger.warn('auth_oauth_exchange_failed', { status: tokenResult.status });
+      redirectOAuthFailure(req, res, appOrigin, 'google_failed');
+      return;
+    }
+
+    const accessToken = isTokenLike(tokenResult.data?.access_token)
+      ? tokenResult.data.access_token
+      : '';
+    const refreshToken = isTokenLike(tokenResult.data?.refresh_token)
+      ? tokenResult.data.refresh_token
+      : '';
+    if (!accessToken || !refreshToken) {
+      logger.warn('auth_oauth_exchange_invalid', { status: tokenResult.status });
+      redirectOAuthFailure(req, res, appOrigin, 'google_failed');
+      return;
+    }
+
+    const userResult = await supabaseFetchJson({
+      config,
+      path: '/auth/v1/user',
+      accessToken,
+      fetchImpl,
+      timeoutMs,
+    });
+    const user = userResult.ok ? sanitizeUser(userResult.data) : null;
+    if (!user) {
+      logger.warn('auth_oauth_user_invalid', { status: userResult.status });
+      redirectOAuthFailure(req, res, appOrigin, 'google_failed');
+      return;
+    }
+
+    const cookies = [
+      ...createSessionCookies(req, tokenResult.data),
+      oauthVerifierCookie(req, ''),
+    ];
+    sendRedirect(res, buildOAuthAppUrl(appOrigin), { 'Set-Cookie': cookies });
+  }
+
+  function enforceOAuthCallbackLimit(req) {
+    return rateLimiter.consume(`oauth-callback:${getClientIp(req)}`).allowed;
+  }
+
   async function callback(req, res) {
     try {
+      if (req.method === 'GET') {
+        await oauthCallback(req, res);
+        return;
+      }
+      if (req.method !== 'POST') {
+        sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET or POST for this endpoint.', {
+          Allow: 'GET, POST',
+        });
+        return;
+      }
       if (!preflight(req, res, { method: 'POST' })) return;
       const config = getSupabaseConfig(env);
       if (!config.configured) {
@@ -863,5 +1038,5 @@ export function createAuthHandlers(options = {}) {
     }
   }
 
-  return { session, login, signup, verifyOtp, resendOtp, logout, recover, password, callback };
+  return { session, login, signup, verifyOtp, resendOtp, logout, recover, password, callback, google };
 }

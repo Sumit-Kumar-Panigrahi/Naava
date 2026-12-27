@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import searchHandler from './api/search.js'
 import artistHandler from './api/artist.js'
 import syncHandler from './api/sync.js'
+import guestPlaysHandler from './api/guest-plays.js'
 import { createAuthHandlers } from './api/_lib/auth.js'
 
 const authHandlers = createAuthHandlers()
@@ -20,8 +21,10 @@ function createApiMiddleware() {
     { prefix: '/api/auth/logout', handler: authHandlers.logout, label: '[api/auth/logout]' },
     { prefix: '/api/auth/recover', handler: authHandlers.recover, label: '[api/auth/recover]' },
     { prefix: '/api/auth/password', handler: authHandlers.password, label: '[api/auth/password]' },
+    { prefix: '/api/auth/google', handler: authHandlers.google, label: '[api/auth/google]' },
     { prefix: '/api/auth/callback', handler: authHandlers.callback, label: '[api/auth/callback]' },
     { prefix: '/api/sync', handler: syncHandler, label: '[api/sync]' },
+    { prefix: '/api/guest-plays', handler: guestPlaysHandler, label: '[api/guest-plays]' },
   ]
 
   return (req, res, next) => {
@@ -49,7 +52,7 @@ function createApiMiddleware() {
 export default defineConfig(({ command, mode }) => {
   if (command === 'serve' || command === 'preview') {
     const env = loadEnv(mode, process.cwd(), '')
-    for (const key of ['YOUTUBE_API_KEY', 'SUPABASE_URL', 'SUPABASE_ANON_KEY', 'APP_ORIGIN']) {
+    for (const key of ['YOUTUBE_API_KEY', 'SUPABASE_URL', 'SUPABASE_ANON_KEY', 'APP_ORIGIN', 'GUEST_COOKIE_SECRET']) {
       if (!process.env[key] && env[key]) {
         process.env[key] = env[key]
       }

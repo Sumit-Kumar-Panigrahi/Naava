@@ -264,6 +264,16 @@ export async function exchangeAuthCallback(tokens, { fetchImpl } = {}) {
   return { ok: true, user, recovery: Boolean(result.data?.recovery) };
 }
 
+export const GOOGLE_AUTH_PATH = '/api/auth/google';
+
+export function startGoogleAuth({
+  location = typeof window !== 'undefined' ? window.location : null,
+} = {}) {
+  if (!location || typeof location.assign !== 'function') return false;
+  location.assign(GOOGLE_AUTH_PATH);
+  return true;
+}
+
 export function parseAuthCallbackHash(hash) {
   const raw = typeof hash === 'string' ? hash.replace(/^#/, '') : '';
   if (!raw) return { tokens: null, error: '' };
@@ -287,6 +297,31 @@ export function parseAuthCallbackHash(hash) {
   return {
     tokens: { access_token: accessToken, refresh_token: refreshToken, type },
     error: '',
+  };
+}
+
+export function parseOAuthCallbackQuery(search) {
+  const raw = typeof search === 'string' ? search.replace(/^\?/, '') : '';
+  if (!raw) return { handled: false, error: '', cleanSearch: '' };
+  let params;
+  try {
+    params = new URLSearchParams(raw);
+  } catch {
+    return { handled: false, error: '', cleanSearch: '' };
+  }
+  if (!params.has('auth_error')) {
+    return { handled: false, error: '', cleanSearch: '' };
+  }
+  const marker = (params.get('auth_error') || '').toLowerCase();
+  params.delete('auth_error');
+  const remaining = params.toString();
+  return {
+    handled: true,
+    error:
+      marker === 'google_cancelled'
+        ? 'Google sign-in was cancelled.'
+        : 'Google sign-in could not be completed. Please try again.',
+    cleanSearch: remaining ? `?${remaining}` : '',
   };
 }
 

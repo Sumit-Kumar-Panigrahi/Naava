@@ -43,7 +43,7 @@ function storeVolume(value) {
   }
 }
 
-export function useMusicPlayer() {
+export function useMusicPlayer({ onPlaybackStarted, canStartTrack } = {}) {
   const [queue, setQueue] = useState([]);
   const [currentIndex, setCurrentIndex] = useState(-1);
   const [shuffle, setShuffle] = useState(false);
@@ -71,6 +71,8 @@ export function useMusicPlayer() {
   const volumeRef = useRef(volume);
   const mutedRef = useRef(muted);
   const currentSongRef = useRef(null);
+  const onPlaybackStartedRef = useRef(onPlaybackStarted);
+  const canStartTrackRef = useRef(canStartTrack);
   const playbackStateRef = useRef({
     queue: [],
     currentIndex: -1,
@@ -86,7 +88,9 @@ export function useMusicPlayer() {
     currentSongRef.current = currentSong;
     volumeRef.current = volume;
     mutedRef.current = muted;
-  }, [queue, currentIndex, shuffle, shuffleOrder, repeat, currentSong, volume, muted]);
+    onPlaybackStartedRef.current = onPlaybackStarted;
+    canStartTrackRef.current = canStartTrack;
+  }, [queue, currentIndex, shuffle, shuffleOrder, repeat, currentSong, volume, muted, onPlaybackStarted, canStartTrack]);
 
   const initializePlayer = useCallback((initialVideoId) => {
     if (initializingRef.current || playerRef.current || !hostRef.current) return;
@@ -273,6 +277,10 @@ export function useMusicPlayer() {
     if (state === YT_STATE.PLAYING) {
       setIsPlaying(true);
       setIsLoading(false);
+      const song = currentSongRef.current;
+      if (song?.videoId && typeof onPlaybackStartedRef.current === 'function') {
+        onPlaybackStartedRef.current(song);
+      }
       return;
     }
     if (state === YT_STATE.PAUSED) {
@@ -311,6 +319,9 @@ export function useMusicPlayer() {
 
     const nextSong = snapshot.queue[nextIndex];
     if (!nextSong) return;
+    if (typeof canStartTrackRef.current === 'function' && !canStartTrackRef.current(nextSong)) {
+      return;
+    }
     setCurrentIndex(nextIndex);
     startVideo(nextSong.videoId);
   }, [replayCurrent, startVideo]);
@@ -406,6 +417,9 @@ export function useMusicPlayer() {
     if (index < 0 || index >= queue.length) return;
     const song = queue[index];
     if (!song) return;
+    if (typeof canStartTrackRef.current === 'function' && !canStartTrackRef.current(song)) {
+      return;
+    }
 
     if (index !== currentIndex) setCurrentIndex(index);
     if (shuffle && !shuffleOrder.includes(song.videoId)) {
@@ -469,9 +483,14 @@ export function useMusicPlayer() {
       startVideo(queue[targetIndex].videoId);
       return;
     }
+    const targetSong = queue[targetIndex];
+    if (!targetSong) return;
+    if (typeof canStartTrackRef.current === 'function' && !canStartTrackRef.current(targetSong)) {
+      return;
+    }
 
     setCurrentIndex(targetIndex);
-    startVideo(queue[targetIndex].videoId);
+    startVideo(targetSong.videoId);
   };
 
   const next = () => goToSibling(1);

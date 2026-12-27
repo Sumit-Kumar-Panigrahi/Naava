@@ -6,6 +6,8 @@ const inputClass =
   'w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white placeholder:text-zinc-500 transition-colors focus:border-fuchsia-500/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400';
 const primaryButtonClass =
   'w-full rounded-full bg-white py-3 font-bold text-zinc-950 transition-colors hover:bg-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-300 disabled:cursor-not-allowed disabled:opacity-60';
+const googleButtonClass =
+  'w-full rounded-full border border-white/10 bg-white/5 py-3 font-bold text-white transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 disabled:cursor-not-allowed disabled:opacity-60';
 const linkButtonClass =
   'font-bold text-fuchsia-400 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400';
 
@@ -81,6 +83,7 @@ export default function AccountModals({
   recoveryMode = false,
   syncState,
   onLogin,
+  onGoogle,
   onSignup,
   onVerifyOtp,
   onResendOtp,
@@ -154,6 +157,7 @@ export default function AccountModals({
             ) : (
               <LoginForm
                 onLogin={onLogin}
+                onGoogle={onGoogle}
                 onClose={closeModal}
                 onSwitchModal={switchModal}
                 notice={notice}
@@ -206,11 +210,11 @@ export default function AccountModals({
             ) : (
               <SignupForm
                 onSignup={onSignup}
+                onGoogle={onGoogle}
                 onVerifyOtp={handleVerifyOtp}
                 onResendOtp={onResendOtp}
                 onClose={closeModal}
                 onSwitchModal={switchModal}
-                notice={notice}
                 onClearNotice={onClearNotice}
               />
             )
@@ -412,11 +416,18 @@ function SignupPlaceholder({ unavailable = false, onSwitchModal }) {
   );
 }
 
-function LoginForm({ onLogin, onClose, onSwitchModal, notice, onClearNotice }) {
+function LoginForm({ onLogin, onGoogle, onClose, onSwitchModal, notice, onClearNotice }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const handleGoogle = () => {
+    if (submitting) return;
+    setError('');
+    onClearNotice?.();
+    onGoogle?.();
+  };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -498,6 +509,17 @@ function LoginForm({ onLogin, onClose, onSwitchModal, notice, onClearNotice }) {
         </button>
       </form>
 
+      <div className="mt-4">
+        <button
+          type="button"
+          onClick={handleGoogle}
+          disabled={submitting || !onGoogle}
+          className={googleButtonClass}
+        >
+          Continue with Google
+        </button>
+      </div>
+
       <p className="mt-6 text-center text-xs text-zinc-500">
         Don&apos;t have an account?{' '}
         <button
@@ -512,7 +534,15 @@ function LoginForm({ onLogin, onClose, onSwitchModal, notice, onClearNotice }) {
   );
 }
 
-function SignupForm({ onSignup, onVerifyOtp, onResendOtp, onClose, onSwitchModal }) {
+function SignupForm({
+  onSignup,
+  onGoogle,
+  onVerifyOtp,
+  onResendOtp,
+  onClose,
+  onSwitchModal,
+  onClearNotice,
+}) {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -532,6 +562,13 @@ function SignupForm({ onSignup, onVerifyOtp, onResendOtp, onClose, onSwitchModal
     const timer = setTimeout(() => setCooldown((seconds) => Math.max(0, seconds - 1)), 1000);
     return () => clearTimeout(timer);
   }, [cooldown]);
+
+  const handleGoogle = () => {
+    if (submitting) return;
+    setError('');
+    onClearNotice?.();
+    onGoogle?.();
+  };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -789,6 +826,17 @@ function SignupForm({ onSignup, onVerifyOtp, onResendOtp, onClose, onSwitchModal
           {submitting ? 'Creating account…' : 'Create account'}
         </button>
       </form>
+
+      <div className="mt-4">
+        <button
+          type="button"
+          onClick={handleGoogle}
+          disabled={submitting || !onGoogle}
+          className={googleButtonClass}
+        >
+          Continue with Google
+        </button>
+      </div>
 
       <p className="mt-6 text-center text-xs text-zinc-500">
         Already have an account?{' '}

@@ -17,7 +17,7 @@ const TITLE = 'NAAVA – Discover Music Beyond the Sound';
 const DESCRIPTION =
   'Discover music, explore trending songs, find new artists and enjoy your favourite tracks with NAAVA. Beyond the Sound.';
 const CANONICAL = 'https://naava-eta.vercel.app/';
-const OG_IMAGE = 'https://naava-eta.vercel.app/brand/naava-og-image.jpg';
+const OG_IMAGE = 'https://naava-eta.vercel.app/brand/naava-logo-square.jpg';
 const ACCESS = 'verified-access-token-for-tests';
 const REFRESH = 'verified-refresh-token-for-tests';
 const USER = {
@@ -703,11 +703,11 @@ test('index.html contains the exact SEO, Open Graph, Twitter, canonical, and ind
   assert.equal(property('og:description')?.content, DESCRIPTION);
   assert.equal(property('og:url')?.content, CANONICAL);
   assert.equal(property('og:image')?.content, OG_IMAGE);
-  assert.equal(property('og:image:width')?.content, '1200');
-  assert.equal(property('og:image:height')?.content, '630');
+  assert.equal(property('og:image:width')?.content, '1254');
+  assert.equal(property('og:image:height')?.content, '1254');
   assert.ok(property('og:image:alt')?.content.includes('NAAVA'));
 
-  assert.equal(named('twitter:card')?.content, 'summary_large_image');
+  assert.equal(named('twitter:card')?.content, 'summary');
   assert.equal(named('twitter:title')?.content, TITLE);
   assert.equal(named('twitter:description')?.content, DESCRIPTION);
   assert.equal(named('twitter:image')?.content, OG_IMAGE);

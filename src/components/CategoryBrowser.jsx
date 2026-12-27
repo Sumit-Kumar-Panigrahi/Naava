@@ -1,4 +1,4 @@
-import { Sparkles, TrendingUp, Music2, Globe2, Disc, AudioLines, Star, Heart, Moon, Wind, Zap, PartyPopper, HeartHandshake } from 'lucide-react';
+import { Sparkles, TrendingUp, Music2, Globe2, Disc, Disc3, AudioLines, Star, Heart, Moon, Wind, Zap, PartyPopper, HeartHandshake } from 'lucide-react';
 import { DISCOVER_CATEGORIES } from '../lib/discovery.js';
 
 const CATEGORY_ICONS = {
@@ -7,6 +7,7 @@ const CATEGORY_ICONS = {
   music: Music2,
   globe: Globe2,
   disc: Disc,
+  disc3: Disc3,
   audio: AudioLines,
   star: Star,
   heart: Heart,

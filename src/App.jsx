@@ -8,6 +8,7 @@ import CollectionPage from './components/CollectionPage.jsx';
 import { DiscoverCategories, FilterTabs } from './components/CategoryBrowser.jsx';
 import DiscoverHero from './components/DiscoverHero.jsx';
 import Footer from './components/Footer.jsx';
+import GuestLimitModal from './components/GuestLimitModal.jsx';
 import Player from './components/Player.jsx';
 import PlaylistDetail from './components/PlaylistDetail.jsx';
 import PlaylistFormModal from './components/PlaylistFormModal.jsx';
@@ -23,6 +24,15 @@ import { useLibrary } from './hooks/useLibrary.js';
 import { useMusicPlayer } from './hooks/useMusicPlayer.js';
 import { decodeHtmlEntities, isValidChannelId } from './lib/format.js';
 import {
+  canGuestPlaySong,
+  fetchServerGuestPlays,
+  mergeGuestVideoIds,
+  readStoredGuestPlays,
+  recordGuestPlayLocal,
+  reportServerGuestPlay,
+  writeStoredGuestPlays,
+} from './lib/guestAccess.js';
+import {
   CHART_CATEGORIES,
   DISCOVER_CATEGORIES,
   NEW_RELEASE_FILTERS,
@@ -31,7 +41,12 @@ import {
 } from './lib/discovery.js';
 import { buildRelatedSearches, deriveSearchChannels } from './lib/searchExperience.js';
 
+const PRIVATE_VIEWS = new Set(['Liked Songs', 'Recently Played', 'Playlists']);
 const nowMs = () => Date.now();
+
+function searchHistoryStorageKey(userId) {
+  return userId ? `naava_search_history_user_${userId}` : '';
+}
 
 function readStoredJson(key, fallback, validator) {
   try {
@@ -63,33 +78,120 @@ function App() {
   const [playlistForm, setPlaylistForm] = useState(null);
   const [addToPlaylistSong, setAddToPlaylistSong] = useState(null);
   const [searchTab, setSearchTab] = useState('tracks');
+  const [guestPlays, setGuestPlays] = useState(readStoredGuestPlays);
+  const [showGuestLimitModal, setShowGuestLimitModal] = useState(false);
+  const [activeUserId, setActiveUserId] = useState('');
 
-  const library = useLibrary();
+  const library = useLibrary({ activeUserId });
   const {
     likedSongs,
     likedSongList,
     recentlyPlayed,
     playlists,
     recordRecent,
+    resetLibrary,
+    loadAccountLibrary,
   } = library;
+  const [searchHistory, setSearchHistory] = useState([]);
+
+  const handleAccountActivated = (user) => {
+    const nextUserId = user?.id ? String(user.id) : '';
+    if (!nextUserId) return;
+    setActiveUserId(nextUserId);
+    loadAccountLibrary(nextUserId);
+    const key = searchHistoryStorageKey(nextUserId);
+    setSearchHistory(
+      readStoredJson(
+        key,
+        [],
+        (value) => Array.isArray(value) && value.every((item) => typeof item === 'string'),
+      ),
+    );
+    setShowGuestLimitModal(false);
+  };
+
+  const handleAccountCleared = () => {
+    setActiveUserId('');
+    resetLibrary();
+    setSearchHistory([]);
+    setDetailStack([]);
+    setPlaylistForm(null);
+    setAddToPlaylistSong(null);
+    setActiveCategory((previous) => (PRIVATE_VIEWS.has(previous) ? 'Discover' : previous));
+  };
+
   const cloud = useCloudAccount({
     library: library.library,
     replaceLibrary: library.replaceLibrary,
+    onAccountActivated: handleAccountActivated,
+    onAccountCleared: handleAccountCleared,
     onRecovery: () => setActiveModal('forgot'),
+    onOAuthError: () => setActiveModal('login'),
   });
-  const [searchHistory, setSearchHistory] = useState(() =>
-    readStoredJson(
-      'rhythmflow_search_history',
-      [],
-      (value) => Array.isArray(value) && value.every((item) => typeof item === 'string'),
-    ),
-  );
+  const isAuthenticated = Boolean(cloud.configured && cloud.user);
 
   const mainRef = useRef(null);
   const toastTimerRef = useRef(null);
   const lastSearchRef = useRef({ query: '', timestamp: 0 });
+  const guestPlaysRef = useRef(guestPlays);
+  const isAuthenticatedRef = useRef(Boolean(cloud.user));
 
-  const player = useMusicPlayer();
+  useEffect(() => {
+    guestPlaysRef.current = guestPlays;
+  }, [guestPlays]);
+
+  useEffect(() => {
+    isAuthenticatedRef.current = Boolean(cloud.user);
+  }, [cloud.user]);
+
+  useEffect(() => {
+    if (cloud.user) return undefined;
+    const controller = new AbortController();
+    fetchServerGuestPlays({ signal: controller.signal }).then((result) => {
+      if (!result || result.authenticated) return;
+      const merged = mergeGuestVideoIds(guestPlaysRef.current, result.videoIds);
+      if (merged.length !== guestPlaysRef.current.length || merged.some((id, i) => id !== guestPlaysRef.current[i])) {
+        guestPlaysRef.current = merged;
+        writeStoredGuestPlays(merged);
+        setGuestPlays(merged);
+      }
+    });
+    return () => controller.abort();
+  }, [cloud.user]);
+
+  const checkGuestCanPlay = (song) => {
+    if (isAuthenticatedRef.current) return true;
+    if (!song?.videoId) return true;
+    if (canGuestPlaySong(guestPlaysRef.current, song.videoId)) return true;
+    setShowGuestLimitModal(true);
+    return false;
+  };
+
+  const handlePlaybackStarted = (song) => {
+    if (isAuthenticatedRef.current || !song?.videoId) return;
+    const result = recordGuestPlayLocal(guestPlaysRef.current, song.videoId);
+    if (result.added) {
+      guestPlaysRef.current = result.videoIds;
+      setGuestPlays(result.videoIds);
+      reportServerGuestPlay(song.videoId).then((serverResult) => {
+        if (!serverResult || serverResult.authenticated) return;
+        const merged = mergeGuestVideoIds(guestPlaysRef.current, serverResult.videoIds);
+        if (merged.length !== guestPlaysRef.current.length || merged.some((id, i) => id !== guestPlaysRef.current[i])) {
+          guestPlaysRef.current = merged;
+          writeStoredGuestPlays(merged);
+          setGuestPlays(merged);
+        }
+      });
+      if (result.limitReached) {
+        setShowGuestLimitModal(true);
+      }
+    }
+  };
+
+  const player = useMusicPlayer({
+    onPlaybackStarted: handlePlaybackStarted,
+    canStartTrack: checkGuestCanPlay,
+  });
   const currentPlaybackSong = player.currentSong;
   const detailView = detailStack.length > 0 ? detailStack[detailStack.length - 1] : null;
   const activePlaylist = detailView?.type === 'playlist'
@@ -109,9 +211,11 @@ function App() {
     activeRequest = {
       cacheKey: `discover:${discoverCategory.id}`,
       query: discoverCategory.query,
+      queries: discoverCategory.queries ?? null,
       order: discoverCategory.order,
       recency: discoverCategory.recency,
       viewType: 'discover',
+      categoryId: discoverCategory.id,
     };
   } else if (activeCategory === 'Trending') {
     activeRequest = {
@@ -150,23 +254,26 @@ function App() {
   const catalog = useCatalog({
     cacheKey: activeRequest?.cacheKey ?? '',
     query: activeRequest?.query ?? '',
+    queries: activeRequest?.queries ?? null,
     order: activeRequest?.order ?? 'relevance',
     recency: activeRequest?.recency ?? 'any',
     viewType: activeRequest?.viewType ?? '',
+    categoryId: activeRequest?.categoryId ?? '',
   });
 
   useEffect(() => {
-    if (!currentPlaybackSong?.videoId) return;
+    if (!isAuthenticated || !currentPlaybackSong?.videoId) return;
     recordRecent(currentPlaybackSong);
-  }, [currentPlaybackSong, recordRecent]);
+  }, [isAuthenticated, currentPlaybackSong, recordRecent]);
 
   useEffect(() => {
+    if (!isAuthenticated || !activeUserId) return;
     try {
-      window.localStorage.setItem('rhythmflow_search_history', JSON.stringify(searchHistory));
+      window.localStorage.setItem(searchHistoryStorageKey(activeUserId), JSON.stringify(searchHistory));
     } catch {
       // Ignore storage failures in restricted browsing contexts.
     }
-  }, [searchHistory]);
+  }, [isAuthenticated, activeUserId, searchHistory]);
 
   useEffect(() => () => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -197,6 +304,14 @@ function App() {
   };
 
   const handleNavigate = (category) => {
+    if (!isAuthenticated && PRIVATE_VIEWS.has(category)) {
+      setActiveCategory('Discover');
+      setDetailStack([]);
+      setIsSidebarOpen(false);
+      setActiveModal('login');
+      scrollMainToTop();
+      return;
+    }
     setActiveCategory(category);
     setDetailStack([]);
     setIsSidebarOpen(false);
@@ -237,6 +352,10 @@ function App() {
   };
 
   const handleOpenPlaylist = (playlistId) => {
+    if (!isAuthenticated) {
+      setActiveModal('login');
+      return;
+    }
     if (!library.getPlaylist(playlistId)) return;
     setActiveCategory('Playlists');
     pushDetail({ type: 'playlist', id: playlistId });
@@ -274,6 +393,7 @@ function App() {
   };
 
   const handleClearSearchHistory = () => {
+    if (!isAuthenticated) return;
     setSearchHistory([]);
     showToast('Search history cleared');
   };
@@ -311,10 +431,12 @@ function App() {
     lastSearchRef.current = { query: normalized, timestamp: now };
 
     setQuery(trimmed);
-    setSearchHistory((previous) => [
-      trimmed,
-      ...previous.filter((item) => item.toLowerCase() !== normalized),
-    ].slice(0, 10));
+    if (isAuthenticated) {
+      setSearchHistory((previous) => [
+        trimmed,
+        ...previous.filter((item) => item.toLowerCase() !== normalized),
+      ].slice(0, 10));
+    }
     setIsSidebarOpen(false);
     setDetailStack([]);
     if (activeCategory !== 'Search Results' || submittedSearch.toLowerCase() !== normalized) {
@@ -331,27 +453,41 @@ function App() {
   };
 
   const handleRemoveHistory = (itemToRemove) => {
+    if (!isAuthenticated) return;
     setSearchHistory((previous) => previous.filter((item) => item !== itemToRemove));
   };
 
   const handlePlaySong = (song, playlist) => {
     if (!song?.videoId) return;
-    setIsMiniVisible(true);
     if (player.currentSong?.videoId === song.videoId) {
+      setIsMiniVisible(true);
       player.togglePlay();
       return;
     }
+    if (!checkGuestCanPlay(song)) return;
+    setIsMiniVisible(true);
     player.playFromPlaylist(song, playlist);
   };
 
   const handlePlayCollection = (songs) => {
     if (!Array.isArray(songs) || songs.length === 0) return;
+    if (!checkGuestCanPlay(songs[0])) return;
     setIsMiniVisible(true);
     player.playCollection(songs);
   };
 
   const handleShuffleCollection = (songs) => {
     if (!Array.isArray(songs) || songs.length === 0) return;
+    if (!isAuthenticatedRef.current && guestPlaysRef.current.length >= 3) {
+      const allowedSongs = songs.filter((song) => canGuestPlaySong(guestPlaysRef.current, song?.videoId));
+      if (!allowedSongs.length) {
+        setShowGuestLimitModal(true);
+        return;
+      }
+      setIsMiniVisible(true);
+      player.playShuffled(allowedSongs);
+      return;
+    }
     setIsMiniVisible(true);
     player.playShuffled(songs);
   };
@@ -359,11 +495,15 @@ function App() {
   const handlePlayQueueIndex = (queueIndex) => {
     const song = player.queue[queueIndex];
     if (!song) return;
+    if (!checkGuestCanPlay(song)) return;
     player.playAtIndex(queueIndex);
     setIsMiniVisible(true);
   };
 
   const handleAddToQueue = (song) => {
+    if ((!player.queue.length || player.currentIndex < 0) && !checkGuestCanPlay(song)) {
+      return;
+    }
     const result = player.addToQueue(song);
     if (result === 'added') {
       showToast('Added to queue');
@@ -376,6 +516,9 @@ function App() {
   };
 
   const handlePlayNext = (song) => {
+    if ((!player.queue.length || player.currentIndex < 0) && !checkGuestCanPlay(song)) {
+      return;
+    }
     const result = player.playNextInQueue(song);
     if (result === 'queued-next') {
       showToast('Will play next');
@@ -388,32 +531,35 @@ function App() {
   };
 
   const handleToggleLike = (song) => {
-    if (!song?.videoId) return;
+    if (!isAuthenticated || !song?.videoId) return;
     library.toggleLike(song);
   };
 
   const handleRequestAddToPlaylist = (song) => {
-    if (!song?.videoId) return;
+    if (!isAuthenticated || !song?.videoId) return;
     setAddToPlaylistSong(song);
   };
 
   const handleAddSongToPlaylist = (playlistId, song) => {
+    if (!isAuthenticated) return 'unauthenticated';
     return library.addSongToPlaylist(playlistId, song);
   };
 
   const handleCreatePlaylist = (draft) => {
+    if (!isAuthenticated) return null;
     const playlist = library.createPlaylist(draft);
     if (playlist) showToast(`Created “${playlist.name}”`);
     return playlist;
   };
 
   const handleSavePlaylist = (changes) => {
-    if (!playlistForm?.playlistId) return;
+    if (!isAuthenticated || !playlistForm?.playlistId) return;
     library.updatePlaylist(playlistForm.playlistId, changes);
     showToast('Playlist updated');
   };
 
   const handleDeletePlaylist = (playlistId) => {
+    if (!isAuthenticated) return;
     const name = library.getPlaylist(playlistId)?.name;
     library.deletePlaylist(playlistId);
     setPlaylistForm(null);
@@ -444,16 +590,17 @@ function App() {
   };
 
   const handleClearRecentlyPlayed = () => {
-    if (recentlyPlayed.length === 0) return;
+    if (!isAuthenticated || recentlyPlayed.length === 0) return;
     library.clearRecent();
     showToast('Recently played cleared');
   };
 
-  const isLikedView = activeCategory === 'Liked Songs';
-  const isRecentlyPlayedView = activeCategory === 'Recently Played';
-  const isPlaylistsView = activeCategory === 'Playlists';
+  const isLikedView = isAuthenticated && activeCategory === 'Liked Songs';
+  const isRecentlyPlayedView = isAuthenticated && activeCategory === 'Recently Played';
+  const isPlaylistsView = isAuthenticated && activeCategory === 'Playlists';
   const isSearchView = activeCategory === 'Search Results';
-  const isLocalView = isLikedView || isRecentlyPlayedView || isPlaylistsView || Boolean(detailView);
+  const visibleDetailView = !isAuthenticated && detailView?.type === 'playlist' ? null : detailView;
+  const isLocalView = isLikedView || isRecentlyPlayedView || isPlaylistsView || Boolean(visibleDetailView);
   const displayedSongs = isLikedView
     ? likedSongList
     : isRecentlyPlayedView
@@ -763,7 +910,7 @@ function App() {
           query={query}
           onQueryChange={setQuery}
           onSubmit={handleSubmitSearch}
-          searchHistory={searchHistory}
+          searchHistory={isAuthenticated ? searchHistory : []}
           onRemoveHistory={handleRemoveHistory}
           onClearHistory={handleClearSearchHistory}
           onOpenModal={setActiveModal}
@@ -782,15 +929,15 @@ function App() {
               name={detailView.name}
               currentSongId={player.currentSong?.videoId}
               isPlaying={player.isPlaying}
-              likedSongs={likedSongs}
+              likedSongs={isAuthenticated ? likedSongs : {}}
               onBack={popDetail}
               onPlaySong={handlePlaySong}
               onPlayAll={handlePlayCollection}
               onShuffle={handleShuffleCollection}
-              onToggleLike={handleToggleLike}
+              onToggleLike={isAuthenticated ? handleToggleLike : undefined}
               onAddToQueue={handleAddToQueue}
               onPlayNext={handlePlayNext}
-              onAddToPlaylist={handleRequestAddToPlaylist}
+              onAddToPlaylist={isAuthenticated ? handleRequestAddToPlaylist : undefined}
               onOpenArtist={handleOpenArtist}
               onOpenCollection={handleOpenCollection}
               onOpenSearch={handleSubmitSearch}
@@ -803,19 +950,19 @@ function App() {
               collectionId={detailView.collectionId}
               currentSongId={player.currentSong?.videoId}
               isPlaying={player.isPlaying}
-              likedSongs={likedSongs}
+              likedSongs={isAuthenticated ? likedSongs : {}}
               onBack={popDetail}
               onOpenArtist={handleOpenArtist}
               onOpenSearch={handleSubmitSearch}
               onPlaySong={handlePlaySong}
               onPlayAll={handlePlayCollection}
               onShuffle={handleShuffleCollection}
-              onToggleLike={handleToggleLike}
+              onToggleLike={isAuthenticated ? handleToggleLike : undefined}
               onAddToQueue={handleAddToQueue}
               onPlayNext={handlePlayNext}
-              onAddToPlaylist={handleRequestAddToPlaylist}
+              onAddToPlaylist={isAuthenticated ? handleRequestAddToPlaylist : undefined}
             />
-          ) : detailView?.type === 'playlist' ? (
+          ) : detailView?.type === 'playlist' && isAuthenticated ? (
             activePlaylist ? (
               <PlaylistDetail
                 key={activePlaylist.id}
@@ -923,12 +1070,12 @@ function App() {
                   onRetry={isLocalView ? undefined : catalog.retry}
                   currentSongId={player.currentSong?.videoId}
                   isPlaying={player.isPlaying}
-                  likedSongs={likedSongs}
+                  likedSongs={isAuthenticated ? likedSongs : {}}
                   onPlaySong={handlePlaySong}
-                  onToggleLike={handleToggleLike}
+                  onToggleLike={isAuthenticated ? handleToggleLike : undefined}
                   onAddToQueue={handleAddToQueue}
                   onPlayNext={handlePlayNext}
-                  onAddToPlaylist={handleRequestAddToPlaylist}
+                  onAddToPlaylist={isAuthenticated ? handleRequestAddToPlaylist : undefined}
                   onOpenArtist={handleOpenArtist}
                   showDates={activeCategory === 'New Releases'}
                   emptyTitle={emptyTitle}
@@ -943,6 +1090,7 @@ function App() {
         <Footer
           onNavigate={handleNavigate}
           hasMiniPlayer={Boolean(currentPlaybackSong && isMiniVisible && !isFullscreen)}
+          showLibrary={isAuthenticated}
         />
       </main>
 
@@ -957,8 +1105,8 @@ function App() {
         onOpenQueue={() => setIsQueueOpen(true)}
         isMiniVisible={isMiniVisible}
         onDismissMini={handleDismissMini}
-        likedSongs={likedSongs}
-        onToggleLike={handleToggleLike}
+        likedSongs={isAuthenticated ? likedSongs : {}}
+        onToggleLike={isAuthenticated ? handleToggleLike : undefined}
         onOpenArtist={handleOpenArtist}
       />
 
@@ -970,12 +1118,25 @@ function App() {
         currentSong={player.currentSong}
         upcoming={player.upcoming}
         isPlaying={player.isPlaying}
-        likedSongs={likedSongs}
+        likedSongs={isAuthenticated ? likedSongs : {}}
         onPlayIndex={handlePlayQueueIndex}
         onRemove={handleRemoveQueueItem}
         onClear={handleClearQueue}
-        onToggleLike={handleToggleLike}
+        onToggleLike={isAuthenticated ? handleToggleLike : undefined}
         onOpenArtist={handleOpenArtist}
+      />
+
+      <GuestLimitModal
+        open={showGuestLimitModal && !cloud.user}
+        onSignup={() => {
+          setShowGuestLimitModal(false);
+          setActiveModal('signup');
+        }}
+        onLogin={() => {
+          setShowGuestLimitModal(false);
+          setActiveModal('login');
+        }}
+        onClose={() => setShowGuestLimitModal(false)}
       />
 
       <AccountModals
@@ -989,6 +1150,7 @@ function App() {
         recoveryMode={cloud.recoveryMode}
         syncState={cloud.syncState}
         onLogin={cloud.login}
+        onGoogle={cloud.startGoogle}
         onSignup={cloud.signup}
         onVerifyOtp={cloud.verifyOtp}
         onResendOtp={cloud.resendOtp}
@@ -998,7 +1160,7 @@ function App() {
         onClearNotice={cloud.clearNotice}
       />
 
-      {playlistForm && (
+      {isAuthenticated && playlistForm && (
         <PlaylistFormModal
           key={`${playlistForm.mode}:${playlistForm.playlistId || 'new'}`}
           mode={playlistForm.mode}
@@ -1008,7 +1170,7 @@ function App() {
         />
       )}
 
-      {addToPlaylistSong && (
+      {isAuthenticated && addToPlaylistSong && (
         <AddToPlaylistModal
           song={addToPlaylistSong}
           playlists={playlists}

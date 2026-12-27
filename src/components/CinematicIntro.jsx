@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 const INTRO_SESSION_KEY = 'naava_intro_played';
+const TARGET_INTRO_DURATION_SECONDS = 4.5;
+const MAX_INTRO_WAIT_MS = 4900;
 const EXIT_TRANSITION_MS = 600;
+
+function computePlaybackRate(duration) {
+  if (!Number.isFinite(duration) || duration <= TARGET_INTRO_DURATION_SECONDS) {
+    return 1;
+  }
+  return Math.min(2, Math.max(1, duration / TARGET_INTRO_DURATION_SECONDS));
+}
 
 function hasPlayedThisSession() {
   try {
@@ -65,11 +74,19 @@ export default function CinematicIntro({ onComplete }) {
     if (!video) return undefined;
 
     video.muted = true;
-    video.defaultPlaybackRate = 1;
-    video.playbackRate = 1;
+    const initialRate = computePlaybackRate(video.duration);
+    video.defaultPlaybackRate = initialRate;
+    video.playbackRate = initialRate;
+
+    const fallbackTimer = setTimeout(() => {
+      startExit();
+    }, MAX_INTRO_WAIT_MS);
 
     const beginPlayback = () => {
       if (exitingRef.current) return;
+      const rate = computePlaybackRate(video.duration);
+      video.defaultPlaybackRate = rate;
+      video.playbackRate = rate;
       const playPromise = video.play();
       if (playPromise && typeof playPromise.catch === 'function') {
         playPromise.catch(() => {
@@ -83,11 +100,14 @@ export default function CinematicIntro({ onComplete }) {
 
     if (video.readyState >= 2) {
       beginPlayback();
-      return undefined;
+      return () => clearTimeout(fallbackTimer);
     }
 
     video.addEventListener('loadeddata', beginPlayback, { once: true });
-    return () => video.removeEventListener('loadeddata', beginPlayback);
+    return () => {
+      clearTimeout(fallbackTimer);
+      video.removeEventListener('loadeddata', beginPlayback);
+    };
   }, [shouldRender, videoFailed, startExit]);
 
   if (!shouldRender) return null;
@@ -125,7 +145,11 @@ export default function CinematicIntro({ onComplete }) {
           preload="auto"
           aria-hidden="true"
           onLoadedMetadata={(event) => {
-            event.currentTarget.currentTime = 0;
+            const video = event.currentTarget;
+            video.currentTime = 0;
+            const rate = computePlaybackRate(video.duration);
+            video.defaultPlaybackRate = rate;
+            video.playbackRate = rate;
           }}
           onEnded={startExit}
           onError={() => {

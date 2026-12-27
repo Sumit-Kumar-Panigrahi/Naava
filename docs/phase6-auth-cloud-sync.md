@@ -19,6 +19,8 @@ Naava API routes (Vercel serverless functions; Vite dev middleware locally)
   ├── /api/auth/logout    POST   revoke session + clear cookies
   ├── /api/auth/recover   POST   send password reset email
   ├── /api/auth/password  POST   update password for authenticated session
+  ├── /api/auth/google    GET    start Google OAuth with server-side PKCE S256
+  ├── /api/auth/callback  GET    finish Google OAuth (PKCE code -> session cookies)
   ├── /api/auth/callback  POST   exchange email-link tokens for cookies
   └── /api/sync           GET/POST read/reconcile library via Postgres RPC
   │  server-only SUPABASE_URL + SUPABASE_ANON_KEY + user access token
@@ -34,8 +36,8 @@ Key implementation files:
 - `api/_lib/sync.js` — authenticated sync handler; validates and sanitizes payloads before calling RPC.
 - `api/auth/*.js`, `api/sync.js` — thin route entry points; `vite.config.js` mounts the same handlers in dev/preview.
 - `supabase/schema.sql` — tables, RLS policies, new-user trigger, `get_library()` and `sync_library()` RPCs.
-- `src/lib/cloud.js` — client API wrapper, validation/sanitization, merge helper, callback hash parser, status labels.
-- `src/hooks/useCloudAccount.js` — session boot, auth actions, debounced sync, retry, race-safe replacement of local state.
+- `src/lib/cloud.js` — client API wrapper, validation/sanitization, merge helper, callback hash/OAuth-marker parsers, Google start helper, status labels.
+- `src/hooks/useCloudAccount.js` — session boot, OAuth marker cleanup/error handling, auth actions, debounced sync, retry, race-safe replacement of local state.
 - `src/components/AccountModals.jsx`, `TopBar.jsx`, `Sidebar.jsx`, `src/App.jsx` — configured auth/sync UI and unchanged unconfigured placeholders.
 
 ## Environment variables (server-side only)
@@ -47,7 +49,7 @@ Add these to `.env.local` for local development, and to Vercel's Environment Var
 | `YOUTUBE_API_KEY` | For discovery | Existing server-only YouTube Data API key. |
 | `SUPABASE_URL` | For accounts/sync | Supabase project URL (`https://<project-ref>.supabase.co`; `http://localhost:...` is accepted for local Supabase). |
 | `SUPABASE_ANON_KEY` | For accounts/sync | Supabase anon/public API key. Used only by server routes to call Auth/PostgREST with the signed-in user's JWT. |
-| `APP_ORIGIN` | Recommended | Public origin used for Supabase auth redirects such as password reset (for example `http://localhost:5173` or your production origin). Must match Supabase redirect allowlist. |
+| `APP_ORIGIN` | Recommended (required for Google OAuth) | Public origin used for Supabase auth redirects: password reset and the Google OAuth callback (`<APP_ORIGIN>/api/auth/callback`). For example `http://localhost:5173` or your production origin. Must match the Supabase redirect allowlist. |
 
 If `SUPABASE_URL` or `SUPABASE_ANON_KEY` is missing or invalid, `/api/auth/session` returns `{ "configured": false, "user": null }`, `/api/auth/*` signup/login/recover return `503 CONFIGURATION_ERROR`, `/api/sync` returns `503 CONFIGURATION_ERROR`, and the UI stays in local mode with its existing placeholders.
 
@@ -60,19 +62,31 @@ If `SUPABASE_URL` or `SUPABASE_ANON_KEY` is missing or invalid, `/api/auth/sessi
 5. **Log out:** `POST /api/auth/logout` calls Supabase logout for the current access token, clears cookies, and the client returns to logged-out local mode **without deleting the local library**.
 6. **Password reset:** `POST /api/auth/recover` with `{ email }` sends a Supabase recovery email using `APP_ORIGIN` as `redirect_to`. The response is always generic (does not reveal whether an account exists). The email link returns to the app with Supabase tokens in the URL fragment (`#access_token=...&refresh_token=...&type=recovery`). The client immediately clears the fragment, exchanges the tokens at `POST /api/auth/callback` (verified against Supabase `/auth/v1/user`), sets session cookies, and opens the "Set a New Password" form. `POST /api/auth/password` updates the password for the authenticated session.
 7. **Auth callback links:** the callback exchange still handles any Supabase link that returns to `APP_ORIGIN` with tokens in the fragment; the client clears the fragment and establishes the session. Signup itself uses the 6-digit OTP flow above instead of a confirmation link.
+8. **Google sign-in:** the Login and Signup forms include a "Continue with Google" button that navigates to `GET /api/auth/google`. The BFF generates a random PKCE verifier, stores it only in an HttpOnly `naava_oauth_verifier` cookie scoped to `Path=/api/auth/callback` (10-minute max-age, host-only, `SameSite=Lax`, `Secure` on HTTPS), and redirects to Supabase `/auth/v1/authorize?provider=google&redirect_to=<APP_ORIGIN>/api/auth/callback&code_challenge=...&code_challenge_method=s256`. No code, token, secret, or verifier is exposed to browser JS or URL fragments. Supabase redirects back to `GET /api/auth/callback?code=...` (or a fixed provider error); the handler binds the short-lived code to the browser verifier cookie, exchanges it via `POST /auth/v1/token?grant_type=pkce` with `{ auth_code, code_verifier }`, verifies the user with `/auth/v1/user`, sets the existing `naava_at`/`naava_rt` cookies, clears the verifier cookie, and redirects to the fixed validated `APP_ORIGIN` with no tokens. Failures redirect to `APP_ORIGIN` with fixed `auth_error=google_cancelled` or `auth_error=google_failed`; the client removes the marker, shows a notice, and opens the existing login modal. Supabase Auth owns the OAuth `state` handling on its provider callback, so NAAVA relies on the browser-bound PKCE verifier cookie rather than a custom state round-trip.
+9. **Account linking:** when Google returns an email that matches an existing verified Supabase account, Supabase can link the Google identity to the same `auth.users.id`, preserving the existing profile, library, likes, playlists, and RLS-scoped rows. Unconfirmed identities may be removed during linking. Google-only accounts can establish a password later through the existing Forgot Password flow. Provider access/refresh tokens are not requested for app use and are never stored or returned by NAAVA.
 
 Cookie/session properties:
 
-- Cookies are `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` when the request is HTTPS or arrives with `X-Forwarded-Proto: https`.
+- Session cookies (`naava_at`, `naava_rt`) are `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` when the request is HTTPS or arrives with `X-Forwarded-Proto: https`.
 - Access cookie max-age follows Supabase `expires_in` (clamped to 1 hour; default 1 hour); refresh cookie max-age is 30 days.
-- POST/PUT routes require `Content-Type: application/json`, reject cross-origin `Origin` headers, and reject unknown body fields. JSON body limits: 16 KB for auth, 2 MB for sync.
+- The OAuth PKCE verifier cookie (`naava_oauth_verifier`) is `HttpOnly`, `SameSite=Lax`, host-only, `Path=/api/auth/callback`, `Max-Age=600`, and `Secure` on HTTPS; it is cleared on both success and failure.
+- POST/PUT routes require `Content-Type: application/json`, reject cross-origin `Origin` headers, and reject unknown body fields. JSON body limits: 16 KB for auth, 2 MB for sync. OAuth GET start/callback reject cross-origin `Origin` headers as well.
+- OAuth tokens, authorization codes, callback provider error details, and the PKCE verifier are never placed in JSON responses, redirect locations, or browser storage. Auth logs contain only fixed event names/statuses.
 
 ### Supabase Auth settings
 
 - Enable the Email provider in Authentication settings.
 - Set **Site URL** to `https://naava-eta.vercel.app` (or the verified custom origin) and add it (plus local dev origin if used) to **Redirect URLs**.
 - Enable **Confirm email** for the OTP flow, set the email OTP length to **6**, and use the templates in `supabase/email-templates/` as described in **[phase8-branding-seo-auth.md](phase8-branding-seo-auth.md)**.
-- No social OAuth providers, magic-link request UI, MFA, or account deletion are implemented.
+- For Google sign-in, enable the **Google** provider in Authentication > Providers and enter the Google OAuth Web Client ID and Client Secret in Supabase. Keep the secret in Supabase/Google Cloud, never in Vercel app env or this repo.
+- Add these exact **Redirect URLs** in Supabase (adjust host for local/custom domains and keep them aligned with `APP_ORIGIN`):
+  - `https://naava-eta.vercel.app/api/auth/callback`
+  - `http://localhost:5173/api/auth/callback`
+- Configure Google Cloud (APIs & Services > Credentials > OAuth client ID, type **Web application**):
+  - Authorized JavaScript origins: `https://naava-eta.vercel.app` (and `http://localhost:5173` for local development).
+  - Authorized redirect URI: `https://<project-ref>.supabase.co/auth/v1/callback` (Supabase's own callback, **not** NAAVA's `/api/auth/callback`). For local Supabase, use `http://127.0.0.1:54321/auth/v1/callback` if applicable.
+  - Default scopes `openid email profile` are sufficient; NAAVA does not consume Google provider tokens.
+- Magic-link request UI, MFA, and account deletion are not implemented.
 
 ## Database schema and RLS
 
@@ -143,6 +157,7 @@ The browser (`mergeLibraries` in `src/lib/library.js`) and SQL (`sync_library`) 
 ## Automated tests
 
 - `tests/phase6.test.mjs` covers server config validation, unconfigured session/auth/sync behavior, signup/login/session/refresh/logout/recover/password/callback handlers with mocked Supabase fetch, cookie flags, origin/content-type/rate-limit/body-limit checks, token non-exposure, sync validation/error mapping, client API wrappers and fallback-to-unconfigured behavior, callback hash parsing, merge/tombstone/idempotency rules, and static schema/RLS/secret-placement assertions.
+- `tests/google-oauth.test.mjs` covers the Google start handler (PKCE S256 challenge/verifier cookie scope/flags, exact Supabase redirect URL, configuration/method/origin rejection), GET OAuth callback success and failure paths (PKCE exchange request shape, `/auth/v1/user` verification, session cookie flags, verifier clearing, fixed error markers, no token/code/verifier leakage, rate limiting, unconfigured/cross-origin/wrong-method handling), POST callback regression, client start/marker helpers, and static route/UI/wiring/secrecy assertions.
 - `tests/phase8.test.mjs` covers the signup OTP verify/resend handlers (success, invalid, expired, already-used, cooldown, rate limits, duplicate signup, cookie flags, token non-exposure), client OTP helpers, exact SEO/social metadata, logo/icon dimensions, sitemap/robots/manifest, email templates, and browser-storage secrecy assertions.
 - The temporary configured-mode browser suite mounts the real auth/sync handlers behind an in-memory fake Supabase and verifies signed-out form validation, signup email-confirmation state, login with local→cloud merge, HttpOnly cookie handling, pending→synced edits, failed-sync Retry recovery, logout preservation, recovery callback/password update, session expiry with re-login migration without duplicates, and a 320px mobile account drawer. The separate unconfigured UI suite verifies the existing disabled "Coming soon" placeholders and local-only flows.
 - Run `npm test`, `npm run lint`, `npm run build`, and scan `src/`, `api/`, `dist/` for secrets or `VITE_` API keys.
@@ -150,7 +165,8 @@ The browser (`mergeLibraries` in `src/lib/library.js`) and SQL (`sync_library`) 
 ## Known limitations
 
 - Live Supabase verification (real signup, signup OTP delivery/verification/resend email, reset email, Postgres RPC execution, two-account RLS isolation) is **pending** until Supabase project credentials and email delivery are configured and tested; all verification so far uses mocked upstream responses and static checks.
-- No OAuth/social login, magic-link UI, MFA, account deletion, email change, or admin UI.
+- Live Google OAuth verification is **pending** until Google Cloud OAuth credentials, the Supabase Google provider, redirect allowlists, and `APP_ORIGIN` are configured by the project owner and a real Google sign-in/linking/error/cancellation test is run. This repository change does not modify dashboards, deploy, or claim production readiness for Google sign-in.
+- Magic-link UI, MFA, account deletion, email change, and admin UI are not implemented.
 - Password recovery relies on Supabase returning tokens in the redirect URL fragment (implicit flow) so the client can POST them to `/api/auth/callback`; ensure your email templates/redirect configuration use that flow. Sites that require PKCE code exchange would need an additional exchange endpoint.
 - Rate limiting is in-memory per serverless instance and best-effort; use Supabase's built-in rate limits/edge controls for strict global limits.
 - Auto-retry timers live only for the open page; unsynced edits stay in localStorage and sync on the next login/page load/retry.

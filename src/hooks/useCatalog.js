@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { fetchCatalog } from '../lib/catalog.js';
+import { filterItemsByCategory } from '../lib/categoryFilters.js';
 import { NEW_RELEASE_MAX_AGE_DAYS } from '../lib/discovery.js';
 import { isDateWithinDays } from '../lib/format.js';
 
 const CLIENT_CACHE_TTL_MS = 5 * 60 * 1000;
 const CLIENT_CACHE_MAX_ENTRIES = 40;
 
-function prepareItems(items, viewType) {
+function prepareItems(items, viewType, categoryId) {
+  if (viewType === 'discover' && categoryId) {
+    return filterItemsByCategory(items, categoryId);
+  }
   if (viewType !== 'new-releases') return items;
 
   const referenceTime = Date.now();
@@ -15,7 +19,7 @@ function prepareItems(items, viewType) {
     .sort((left, right) => Date.parse(right.publishedAt) - Date.parse(left.publishedAt));
 }
 
-export function useCatalog({ cacheKey, query, order, recency, viewType }) {
+export function useCatalog({ cacheKey, query, queries = null, order, recency, viewType, categoryId = '' }) {
   const cacheRef = useRef(new Map());
   const forceRefreshRef = useRef(false);
   const [refreshToken, setRefreshToken] = useState(0);
@@ -66,14 +70,38 @@ export function useCatalog({ cacheKey, query, order, recency, viewType }) {
       });
 
       try {
-        const result = await fetchCatalog({ query, order, recency }, { signal: controller.signal });
-        if (cancelled) return;
+        let rawItems;
+        let resolvedQuery = query;
+        let totalResults = null;
 
-        const items = prepareItems(result.items, viewType);
+        if (viewType === 'discover' && Array.isArray(queries) && queries.length > 1) {
+          const settled = await Promise.allSettled(
+            queries.map((targetQuery) =>
+              fetchCatalog({ query: targetQuery, order, recency }, { signal: controller.signal }),
+            ),
+          );
+          if (cancelled) return;
+
+          const fulfilled = settled.filter((entry) => entry.status === 'fulfilled');
+          if (fulfilled.length === 0) {
+            const firstError = settled[0]?.status === 'rejected' ? settled[0].reason : null;
+            throw firstError || new Error('Unable to load music right now. Please try again.');
+          }
+          rawItems = fulfilled.flatMap((entry) => entry.value.items);
+          totalResults = rawItems.length;
+        } else {
+          const result = await fetchCatalog({ query, order, recency }, { signal: controller.signal });
+          if (cancelled) return;
+          rawItems = result.items;
+          resolvedQuery = result.query;
+          totalResults = result.totalResults;
+        }
+
+        const items = prepareItems(rawItems, viewType, categoryId);
         const cacheEntry = {
           items,
-          query: result.query,
-          totalResults: result.totalResults,
+          query: resolvedQuery,
+          totalResults,
           expiresAt: Date.now() + CLIENT_CACHE_TTL_MS,
         };
         cacheRef.current.set(cacheKey, cacheEntry);
@@ -85,8 +113,8 @@ export function useCatalog({ cacheKey, query, order, recency, viewType }) {
         setState({
           key: cacheKey,
           items,
-          query: result.query,
-          totalResults: result.totalResults,
+          query: resolvedQuery,
+          totalResults,
           loading: false,
           error: '',
         });
@@ -109,7 +137,7 @@ export function useCatalog({ cacheKey, query, order, recency, viewType }) {
       cancelled = true;
       controller.abort();
     };
-  }, [cacheKey, query, order, recency, viewType, refreshToken]);
+  }, [cacheKey, query, queries, order, recency, viewType, categoryId, refreshToken]);
 
   const isCurrent = Boolean(cacheKey) && state.key === cacheKey;
 

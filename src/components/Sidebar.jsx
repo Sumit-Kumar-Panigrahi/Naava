@@ -75,51 +75,53 @@ export default function Sidebar({
           ))}
         </nav>
 
-        <div className="space-y-1">
-          <p className="mb-2.5 px-3.5 text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-500">Your Library</p>
-          <NavButton
-            label="Liked Songs"
-            icon={Heart}
-            active={activeCategory === 'Liked Songs'}
-            badge={likedCount}
-            onClick={() => onNavigate('Liked Songs')}
-          />
-          <NavButton
-            label="Recently Played"
-            icon={History}
-            active={activeCategory === 'Recently Played'}
-            badge={recentCount}
-            onClick={() => onNavigate('Recently Played')}
-          />
-          <NavButton
-            label="Playlists"
-            icon={ListMusic}
-            active={activeCategory === 'Playlists' && !activePlaylistId}
-            badge={playlists.length}
-            onClick={() => onNavigate('Playlists')}
-          />
-          {playlists.length > 0 && (
-            <div className="space-y-0.5 pl-3 pt-1" aria-label="Saved playlists">
-              {playlists.slice(0, 5).map((playlist) => (
-                <button
-                  key={playlist.id}
-                  type="button"
-                  onClick={() => onOpenPlaylist?.(playlist.id)}
-                  aria-label={`Open ${playlist.name} playlist from library`}
-                  aria-current={activePlaylistId === playlist.id ? 'page' : undefined}
-                  className={`flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 ${
-                    activePlaylistId === playlist.id
-                      ? 'bg-fuchsia-500/10 text-fuchsia-300'
-                      : 'text-zinc-500 hover:bg-white/5 hover:text-zinc-200'
-                  }`}
-                >
-                  <span className="h-1 w-1 shrink-0 rounded-full bg-current opacity-60" aria-hidden="true" />
-                  <span className="truncate">{playlist.name}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        {configured && user && (
+          <div className="space-y-1">
+            <p className="mb-2.5 px-3.5 text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-500">Your Library</p>
+            <NavButton
+              label="Liked Songs"
+              icon={Heart}
+              active={activeCategory === 'Liked Songs'}
+              badge={likedCount}
+              onClick={() => onNavigate('Liked Songs')}
+            />
+            <NavButton
+              label="Recently Played"
+              icon={History}
+              active={activeCategory === 'Recently Played'}
+              badge={recentCount}
+              onClick={() => onNavigate('Recently Played')}
+            />
+            <NavButton
+              label="Playlists"
+              icon={ListMusic}
+              active={activeCategory === 'Playlists' && !activePlaylistId}
+              badge={playlists.length}
+              onClick={() => onNavigate('Playlists')}
+            />
+            {playlists.length > 0 && (
+              <div className="space-y-0.5 pl-3 pt-1" aria-label="Saved playlists">
+                {playlists.slice(0, 5).map((playlist) => (
+                  <button
+                    key={playlist.id}
+                    type="button"
+                    onClick={() => onOpenPlaylist?.(playlist.id)}
+                    aria-label={`Open ${playlist.name} playlist from library`}
+                    aria-current={activePlaylistId === playlist.id ? 'page' : undefined}
+                    className={`flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 ${
+                      activePlaylistId === playlist.id
+                        ? 'bg-fuchsia-500/10 text-fuchsia-300'
+                        : 'text-zinc-500 hover:bg-white/5 hover:text-zinc-200'
+                    }`}
+                  >
+                    <span className="h-1 w-1 shrink-0 rounded-full bg-current opacity-60" aria-hidden="true" />
+                    <span className="truncate">{playlist.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="mt-auto space-y-4 pt-8">
           <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4">

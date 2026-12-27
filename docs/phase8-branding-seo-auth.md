@@ -60,12 +60,13 @@ Apply these in the Supabase Dashboard for the production project:
 
 1. **Authentication → Providers → Email:** enable Email; enable **Confirm email**.
 2. **Authentication → Settings → Auth / Email:** set email OTP length to **6** and OTP expiry to **600 seconds** (10 minutes). The signup verification screen, signup verification email, and password reset email state 10 minutes; Supabase's Email OTP expiration setting also governs password recovery link validity. If you choose a different expiry, update all copy strings and this documentation.
-3. **Authentication → URL Configuration:** set Site URL to `https://naava-eta.vercel.app` (or the verified custom domain) and add it plus any local dev origin to Redirect URLs. Keep server `APP_ORIGIN` aligned.
+3. **Authentication → URL Configuration:** set Site URL to `https://naava-eta.vercel.app` (or the verified custom domain) and add it plus any local dev origin to Redirect URLs. For Google sign-in, ensure these exact callback URLs are allowlisted: `https://naava-eta.vercel.app/api/auth/callback` and (for local dev) `http://localhost:5173/api/auth/callback`. Keep server `APP_ORIGIN` aligned.
 4. **Authentication → Email Templates:**
    - **Confirm signup:** subject `Verify your NAAVA email address`; HTML `supabase/email-templates/verify-email.html`; plain text `verify-email.txt`. It uses `{{ .Token }}` and intentionally does not use `{{ .ConfirmationURL }}`.
    - **Reset password:** subject `Reset your NAAVA password`; HTML `password-reset.html`; plain text `password-reset.txt`. Uses `{{ .ConfirmationURL }}`.
    - **Password changed:** subject `Your NAAVA password has been changed`; HTML `password-changed.html`; plain text `password-changed.txt`. Enable Supabase's password-change security notification so it sends after `/api/auth/password`.
-5. Configure custom SMTP for production delivery; the default Supabase sender is not a verified NAAVA sender identity.
+5. **Authentication → Providers → Google:** enable Google, enter the Web Client ID and Client Secret in Supabase (never in this repo or Vercel app env), and keep the default `openid email profile` scopes. In Google Cloud, create a Web OAuth client with authorized JavaScript origins `https://naava-eta.vercel.app` (plus `http://localhost:5173` for local dev) and authorized redirect URI `https://<project-ref>.supabase.co/auth/v1/callback` (Supabase's callback, not NAAVA's `/api/auth/callback`). See `docs/phase6-auth-cloud-sync.md` for PKCE/cookie/linking details.
+6. Configure custom SMTP for production delivery; the default Supabase sender is not a verified NAAVA sender identity.
 
 See `supabase/email-templates/README.md` for the template mapping and sender-domain notes.
 
@@ -78,7 +79,7 @@ See `supabase/email-templates/README.md` for the template mapping and sender-dom
 
 ## Local verification
 
-- `npm test` — existing Phase 1–6 tests plus `tests/phase8.test.mjs`.
+- `tests/phase6.test.mjs` plus `tests/google-oauth.test.mjs` cover the existing flows, Google OAuth PKCE/callback security, and static route/UI wiring. Google Cloud/Supabase provider setup and live Google sign-in tests remain owner-side external steps.
 - `npm run lint`
 - `npm run build`
 - Local production-build browser smoke test (mock auth backend) covers signup → OTP screen → invalid code → disabled resend countdown → successful verification → Email Verified confirmation → signed-in session persistence across reload and cloud sync, plus full-logo rendering. Local Vite dev-server checks cover the new API route mounting and static asset status/content types/`X-Robots-Tag`.

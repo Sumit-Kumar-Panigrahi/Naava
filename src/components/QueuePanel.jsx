@@ -106,20 +106,22 @@ export default function QueuePanel({
                     <Play size={14} className="ml-0.5 fill-current" aria-hidden="true" />
                   )}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => onToggleLike?.(currentSong)}
-                  aria-label={likedSongs[currentSong.videoId] ? 'Remove from liked songs' : 'Add to liked songs'}
-                  aria-pressed={Boolean(likedSongs[currentSong.videoId])}
-                  title={likedSongs[currentSong.videoId] ? 'Remove from liked songs' : 'Add to liked songs'}
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
-                >
-                  <Heart
-                    size={16}
-                    aria-hidden="true"
-                    className={likedSongs[currentSong.videoId] ? 'fill-fuchsia-500 text-fuchsia-500' : ''}
-                  />
-                </button>
+                {onToggleLike && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleLike(currentSong)}
+                    aria-label={likedSongs[currentSong.videoId] ? 'Remove from liked songs' : 'Add to liked songs'}
+                    aria-pressed={Boolean(likedSongs[currentSong.videoId])}
+                    title={likedSongs[currentSong.videoId] ? 'Remove from liked songs' : 'Add to liked songs'}
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
+                  >
+                    <Heart
+                      size={16}
+                      aria-hidden="true"
+                      className={likedSongs[currentSong.videoId] ? 'fill-fuchsia-500 text-fuchsia-500' : ''}
+                    />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onRemove(currentIndex)}
@@ -188,20 +190,22 @@ export default function QueuePanel({
                             </p>
                           </div>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => onToggleLike?.(song)}
-                          aria-label={likedSongs[song.videoId] ? `Remove ${title} from liked songs` : `Add ${title} to liked songs`}
-                          aria-pressed={Boolean(likedSongs[song.videoId])}
-                          title={likedSongs[song.videoId] ? 'Remove from liked songs' : 'Add to liked songs'}
-                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-600 transition-colors hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
-                        >
-                          <Heart
-                            size={15}
-                            aria-hidden="true"
-                            className={likedSongs[song.videoId] ? 'fill-fuchsia-500 text-fuchsia-500' : ''}
-                          />
-                        </button>
+                        {onToggleLike && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleLike(song)}
+                            aria-label={likedSongs[song.videoId] ? `Remove ${title} from liked songs` : `Add ${title} to liked songs`}
+                            aria-pressed={Boolean(likedSongs[song.videoId])}
+                            title={likedSongs[song.videoId] ? 'Remove from liked songs' : 'Add to liked songs'}
+                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-600 transition-colors hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
+                          >
+                            <Heart
+                              size={15}
+                              aria-hidden="true"
+                              className={likedSongs[song.videoId] ? 'fill-fuchsia-500 text-fuchsia-500' : ''}
+                            />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => onRemove(queueIndex)}

@@ -187,24 +187,26 @@ export default function Player({
                   )}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => currentSong && onToggleLike(currentSong)}
-                disabled={!currentSong}
-                aria-label={isLiked ? 'Remove from liked songs' : 'Add to liked songs'}
-                aria-pressed={isLiked}
-                className="player-like-button shrink-0 rounded-full p-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 disabled:opacity-40"
-              >
-                <Heart
-                  size={30}
-                  aria-hidden="true"
-                  className={`transition-all duration-300 ${
-                    isLiked
-                      ? 'fill-fuchsia-500 text-fuchsia-500 drop-shadow-[0_0_15px_rgba(217,70,239,0.6)]'
-                      : 'text-zinc-500 hover:text-white'
-                  }`}
-                />
-              </button>
+              {onToggleLike && (
+                <button
+                  type="button"
+                  onClick={() => currentSong && onToggleLike(currentSong)}
+                  disabled={!currentSong}
+                  aria-label={isLiked ? 'Remove from liked songs' : 'Add to liked songs'}
+                  aria-pressed={isLiked}
+                  className="player-like-button shrink-0 rounded-full p-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 disabled:opacity-40"
+                >
+                  <Heart
+                    size={30}
+                    aria-hidden="true"
+                    className={`transition-all duration-300 ${
+                      isLiked
+                        ? 'fill-fuchsia-500 text-fuchsia-500 drop-shadow-[0_0_15px_rgba(217,70,239,0.6)]'
+                        : 'text-zinc-500 hover:text-white'
+                    }`}
+                  />
+                </button>
+              )}
             </div>
 
             <div className="player-progress-row mb-5 flex items-center gap-3">
@@ -372,19 +374,21 @@ export default function Player({
             </button>
 
             <div className="flex shrink-0 items-center gap-1 pr-0.5 sm:gap-2 sm:pr-2">
-              <button
-                type="button"
-                onClick={() => onToggleLike(currentSong)}
-                aria-label={isLiked ? 'Remove from liked songs' : 'Add to liked songs'}
-                aria-pressed={isLiked}
-                className="hidden h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-white/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 sm:inline-flex md:hidden xl:inline-flex"
-              >
-                <Heart
-                  size={18}
-                  aria-hidden="true"
-                  className={isLiked ? 'fill-fuchsia-500 text-fuchsia-500' : 'text-zinc-500 hover:text-white'}
-                />
-              </button>
+              {onToggleLike && (
+                <button
+                  type="button"
+                  onClick={() => onToggleLike(currentSong)}
+                  aria-label={isLiked ? 'Remove from liked songs' : 'Add to liked songs'}
+                  aria-pressed={isLiked}
+                  className="hidden h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-white/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 sm:inline-flex md:hidden xl:inline-flex"
+                >
+                  <Heart
+                    size={18}
+                    aria-hidden="true"
+                    className={isLiked ? 'fill-fuchsia-500 text-fuchsia-500' : 'text-zinc-500 hover:text-white'}
+                  />
+                </button>
+              )}
 
               <div className="flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-1 sm:gap-2.5 sm:px-3 sm:py-1.5">
                 <button

@@ -40,6 +40,12 @@ function normalizeCatalogItem(item) {
   const publishedAt = typeof item.publishedAt === 'string' && Number.isFinite(Date.parse(item.publishedAt))
     ? new Date(item.publishedAt).toISOString()
     : null;
+  const artistCredit = typeof item.artistCredit === 'string' && item.artistCredit.trim()
+    ? decodeHtmlEntities(item.artistCredit).trim().slice(0, 300)
+    : null;
+  const releaseYear = Number.isInteger(item.releaseYear) && item.releaseYear >= 1900 && item.releaseYear <= 2100
+    ? item.releaseYear
+    : null;
 
   return {
     videoId: item.videoId,
@@ -49,6 +55,11 @@ function normalizeCatalogItem(item) {
     thumbnail,
     durationSeconds,
     publishedAt,
+    artistCredit,
+    releaseYear,
+    isHindi: Boolean(item.isHindi),
+    isCompilation: Boolean(item.isCompilation),
+    isCover: Boolean(item.isCover),
   };
 }
 

@@ -7,10 +7,12 @@ import {
   logoutAccount,
   mergeCloudLibrary,
   parseAuthCallbackHash,
+  parseOAuthCallbackQuery,
   pushCloudLibrary,
   recoverAccount,
   resendSignupOtp,
   signupAccount,
+  startGoogleAuth,
   updateAccountPassword,
   verifySignupOtp,
 } from '../lib/cloud.js';
@@ -40,7 +42,14 @@ function isRetryableStatus(status) {
   return status === 0 || status === 429 || status >= 500;
 }
 
-export function useCloudAccount({ library, replaceLibrary, onRecovery } = {}) {
+export function useCloudAccount({
+  library,
+  replaceLibrary,
+  onAccountActivated,
+  onAccountCleared,
+  onRecovery,
+  onOAuthError,
+} = {}) {
   const [session, setSession] = useState(INITIAL_SESSION);
   const [syncState, setSyncState] = useState(INITIAL_SYNC);
   const [recoveryMode, setRecoveryMode] = useState(false);
@@ -49,7 +58,10 @@ export function useCloudAccount({ library, replaceLibrary, onRecovery } = {}) {
   const sessionRef = useRef(INITIAL_SESSION);
   const libraryRef = useRef(library);
   const replaceLibraryRef = useRef(replaceLibrary);
+  const onAccountActivatedRef = useRef(onAccountActivated);
+  const onAccountClearedRef = useRef(onAccountCleared);
   const onRecoveryRef = useRef(onRecovery);
+  const onOAuthErrorRef = useRef(onOAuthError);
   const lastSyncedRef = useRef(null);
   const syncingRef = useRef(false);
   const queuedSyncRef = useRef(false);
@@ -114,6 +126,7 @@ export function useCloudAccount({ library, replaceLibrary, onRecovery } = {}) {
         authEpochRef.current += 1;
         retryAttemptRef.current = 0;
         lastSyncedRef.current = null;
+        onAccountClearedRef.current?.();
         updateSession({ status: 'ready', configured: true, user: null, unavailable: false });
         setSyncState({ ...INITIAL_SYNC, error: result.error });
         setNotice(result.error || 'Your session expired. Log in again to continue syncing.');
@@ -194,8 +207,20 @@ export function useCloudAccount({ library, replaceLibrary, onRecovery } = {}) {
   }, [replaceLibrary]);
 
   useEffect(() => {
+    onAccountActivatedRef.current = onAccountActivated;
+  }, [onAccountActivated]);
+
+  useEffect(() => {
+    onAccountClearedRef.current = onAccountCleared;
+  }, [onAccountCleared]);
+
+  useEffect(() => {
     onRecoveryRef.current = onRecovery;
   }, [onRecovery]);
+
+  useEffect(() => {
+    onOAuthErrorRef.current = onOAuthError;
+  }, [onOAuthError]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -220,6 +245,7 @@ export function useCloudAccount({ library, replaceLibrary, onRecovery } = {}) {
     lastSyncedRef.current = null;
     setNotice('');
     setRecoveryMode(false);
+    onAccountActivatedRef.current?.(user);
     updateSession({ status: 'ready', configured: true, user, unavailable: false });
     setSyncState((previous) => ({
       ...previous,
@@ -254,6 +280,8 @@ export function useCloudAccount({ library, replaceLibrary, onRecovery } = {}) {
 
   const resendOtp = useCallback(async ({ email }) => resendSignupOtp({ email }), []);
 
+  const startGoogle = useCallback(() => startGoogleAuth(), []);
+
   const logout = useCallback(async () => {
     const result = await logoutAccount();
     if (!result.ok) return result;
@@ -268,6 +296,7 @@ export function useCloudAccount({ library, replaceLibrary, onRecovery } = {}) {
     lastSyncedRef.current = null;
     setNotice('');
     setRecoveryMode(false);
+    onAccountClearedRef.current?.();
     updateSession({ status: 'ready', configured: true, user: null, unavailable: false });
     setSyncState(INITIAL_SYNC);
     return { ok: true };
@@ -306,6 +335,18 @@ export function useCloudAccount({ library, replaceLibrary, onRecovery } = {}) {
     let cancelled = false;
 
     const boot = async () => {
+      if (typeof window !== 'undefined' && window.location.search) {
+        const oauthResult = parseOAuthCallbackQuery(window.location.search);
+        if (oauthResult.handled) {
+          const cleanUrl = `${window.location.pathname}${oauthResult.cleanSearch}${window.location.hash}`;
+          window.history.replaceState(null, '', cleanUrl);
+          if (oauthResult.error && !cancelled) {
+            setNotice(oauthResult.error);
+            onOAuthErrorRef.current?.();
+          }
+        }
+      }
+
       if (typeof window !== 'undefined' && window.location.hash) {
         const parsed = parseAuthCallbackHash(window.location.hash);
         if (parsed.tokens || parsed.error) {
@@ -322,6 +363,7 @@ export function useCloudAccount({ library, replaceLibrary, onRecovery } = {}) {
               queuedSyncRef.current = false;
               retryAttemptRef.current = 0;
               lastSyncedRef.current = null;
+              onAccountActivatedRef.current?.(exchanged.user);
               updateSession({
                 status: 'ready',
                 configured: true,
@@ -349,7 +391,12 @@ export function useCloudAccount({ library, replaceLibrary, onRecovery } = {}) {
         unavailable: Boolean(sessionResult.unavailable),
       };
       updateSession(nextSession);
-      if (nextSession.user) scheduleSync(0);
+      if (nextSession.user) {
+        onAccountActivatedRef.current?.(nextSession.user);
+        scheduleSync(0);
+      } else {
+        onAccountClearedRef.current?.();
+      }
     };
 
     boot();
@@ -378,6 +425,7 @@ export function useCloudAccount({ library, replaceLibrary, onRecovery } = {}) {
     signup,
     verifyOtp,
     resendOtp,
+    startGoogle,
     logout,
     recover,
     updatePassword,

@@ -146,24 +146,26 @@ export default function SongCard({
               <ListMusic size={16} aria-hidden="true" />
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => onToggleLike(song)}
-            title={isLiked ? 'Remove from liked songs' : 'Add to liked songs'}
-            aria-label={isLiked ? `Remove ${title} from liked songs` : `Add ${title} to liked songs`}
-            aria-pressed={Boolean(isLiked)}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full transition-all hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 active:scale-90"
-          >
-            <Heart
-              size={17}
-              aria-hidden="true"
-              className={
-                isLiked
-                  ? 'fill-fuchsia-500 text-fuchsia-500 drop-shadow-[0_0_10px_rgba(217,70,239,0.5)]'
-                  : 'text-zinc-500 hover:text-white'
-              }
-            />
-          </button>
+          {onToggleLike && (
+            <button
+              type="button"
+              onClick={() => onToggleLike(song)}
+              title={isLiked ? 'Remove from liked songs' : 'Add to liked songs'}
+              aria-label={isLiked ? `Remove ${title} from liked songs` : `Add ${title} to liked songs`}
+              aria-pressed={Boolean(isLiked)}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full transition-all hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 active:scale-90"
+            >
+              <Heart
+                size={17}
+                aria-hidden="true"
+                className={
+                  isLiked
+                    ? 'fill-fuchsia-500 text-fuchsia-500 drop-shadow-[0_0_10px_rgba(217,70,239,0.5)]'
+                    : 'text-zinc-500 hover:text-white'
+                }
+              />
+            </button>
+          )}
         </div>
       </div>
     </article>

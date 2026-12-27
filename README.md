@@ -30,7 +30,7 @@ Open `http://localhost:5173` and you're good.
 
 ### Accounts and cloud sync (optional)
 
-Naava works without any account setup: likes, playlists, and recently played tracks stay in your browser's local storage, and account buttons show honest placeholders. To enable real authentication and cross-device library sync with Supabase, configure the server-only environment variables from `.env.example` and run `supabase/schema.sql` in your Supabase project. See **[docs/phase6-auth-cloud-sync.md](docs/phase6-auth-cloud-sync.md)** for architecture, env vars, schema/RLS, setup, and limitations, and **[docs/phase8-branding-seo-auth.md](docs/phase8-branding-seo-auth.md)** for the signup email-OTP flow, SEO/brand assets, and the required Supabase email-template/dashboard setup. Never put Supabase keys or `YOUTUBE_API_KEY` in `VITE_` variables.
+Naava works without any account setup: likes, playlists, and recently played tracks stay in your browser's local storage, and account buttons show honest placeholders. To enable real authentication (email/password, email OTP, and Google sign-in) and cross-device library sync with Supabase, configure the server-only environment variables from `.env.example` and run `supabase/schema.sql` in your Supabase project. See **[docs/phase6-auth-cloud-sync.md](docs/phase6-auth-cloud-sync.md)** for architecture, env vars, schema/RLS, setup, and limitations, and **[docs/phase8-branding-seo-auth.md](docs/phase8-branding-seo-auth.md)** for the signup email-OTP flow, SEO/brand assets, and the required Supabase email-template/dashboard setup. Never put Supabase keys or `YOUTUBE_API_KEY` in `VITE_` variables.
 
 ---
 

@@ -21,6 +21,19 @@ export function sendError(res, status, code, message, headers = {}) {
   );
 }
 
+export function sendRedirect(res, location, headers = {}, status = 302) {
+  res.statusCode = status;
+  res.setHeader('Location', location);
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  for (const [name, value] of Object.entries(headers)) {
+    res.setHeader(name, value);
+  }
+  res.end();
+}
+
 export function firstHeader(value) {
   const first = Array.isArray(value) ? value[0] : value;
   return typeof first === 'string' ? first : '';
@@ -80,10 +93,16 @@ export function parseCookies(req) {
   return cookies;
 }
 
-export function serializeCookie(name, value, { maxAge, secure = false } = {}) {
+export function serializeCookie(
+  name,
+  value,
+  { maxAge, secure = false, path = '/' } = {},
+) {
+  const cookiePath =
+    typeof path === 'string' && path.startsWith('/') && !/[\s;\r\n]/.test(path) ? path : '/';
   const parts = [
     `${name}=${encodeURIComponent(value)}`,
-    'Path=/',
+    `Path=${cookiePath}`,
     'HttpOnly',
     'SameSite=Lax',
   ];

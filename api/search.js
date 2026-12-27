@@ -250,11 +250,149 @@ async function readJsonResponse(response) {
   return null;
 }
 
+// Verified channel IDs only. Do not invent IDs or fall back to spoofable display names.
+const VERIFIED_ARIJIT_CHANNEL_IDS = new Set([]);
+
+const COMPILATION_TITLE_PATTERN = /\b(?:jukebox|mashup|non[\s-]?stop|compilation|best\s+of|evergreen\s+hits|full\s+album|audio\s+jukebox|video\s+jukebox|all\s+songs|back[\s-]?to[\s-]?back|playlist|mixtape)\b/i;
+const REMASTER_DESCRIPTION_PATTERN = /\b(?:remastered|re-?release[d]?|compilation|jukebox|best\s+of|evergreen\s+hits|non[\s-]?stop|collection|anniversary\s+edition)\b/i;
+const COVER_OR_TRIBUTE_PATTERN = /\b(?:cover\s+by|cover\s+version|tribute\s+to|unplugged\s+cover|recreated\s+by|sung\s+by\s+(?!arijit\s+singh\b)|vocals?\s+by\s+(?!arijit\s+singh\b)|karaoke|instrumental|8d\s+audio|slowed\s*(?:\+|&|and)\s*reverb)\b/i;
+const CREDIT_STOP_SECTION_PATTERN = /^(?:original\s+(?:song|track|music)?\s*credits?|cover\s+credits?|recreation\s+credits?|credits\s+for\s+original|follow\s+us|subscribe|listen\s+on|stream\s+on|available\s+on|enjoy\s+&\s+stay\s+connected|also\s+watch|tracklist|songs?\s+list)\b/i;
+const HINDI_EVIDENCE_PATTERN = /\b(?:hindi|bollywood)\b|[\u0900-\u097F]/i;
+const NON_HINDI_LANGUAGE_PATTERN = /\b(?:language\s*[:\-–—]\s*(?:tamil|telugu|malayalam|kannada|punjabi|bengali|marathi|gujarati|bhojpuri|odia|oriya|urdu|english)|tamil\s+song|telugu\s+song|malayalam\s+song|kannada\s+song|punjabi\s+song|bengali\s+song|marathi\s+song|gujarati\s+song|bhojpuri\s+song|odia\s+song)\b/i;
+
+function isCompilationOrMashup(snippet) {
+  const title = typeof snippet?.title === 'string' ? snippet.title : '';
+  const description = typeof snippet?.description === 'string' ? snippet.description : '';
+  if (COMPILATION_TITLE_PATTERN.test(title)) return true;
+  if (REMASTER_DESCRIPTION_PATTERN.test(description)) return true;
+  return false;
+}
+
+function isCoverOrTribute(snippet) {
+  const title = typeof snippet?.title === 'string' ? snippet.title : '';
+  if (/\b(?:cover|tribute|karaoke|instrumental|recreated|parody|mashup|jukebox|8d\s+audio|slowed\s*(?:\+|&|and)\s*reverb)\b/i.test(title)) {
+    return true;
+  }
+  const description = typeof snippet?.description === 'string' ? snippet.description : '';
+  return COVER_OR_TRIBUTE_PATTERN.test(description);
+}
+
+function hasCredibleHindiEvidence(snippet) {
+  if (!snippet || typeof snippet !== 'object') return false;
+  const title = typeof snippet.title === 'string' ? snippet.title : '';
+  const description = typeof snippet.description === 'string' ? snippet.description : '';
+  const tags = Array.isArray(snippet.tags) ? snippet.tags.join(' ') : '';
+  const combined = `${title}\n${description}\n${tags}`;
+
+  if (NON_HINDI_LANGUAGE_PATTERN.test(combined)) return false;
+
+  // Explicit language metadata line takes precedence.
+  const explicitLanguage = /\blanguage\s*[:\-–—]\s*([a-z]+)/i.exec(description);
+  if (explicitLanguage) {
+    return explicitLanguage[1].toLowerCase() === 'hindi';
+  }
+
+  return HINDI_EVIDENCE_PATTERN.test(combined);
+}
+
+function extractArtistCredit(snippet) {
+  if (!snippet || typeof snippet !== 'object') return null;
+  if (isCoverOrTribute(snippet)) return null;
+
+  const description = typeof snippet.description === 'string' ? snippet.description : '';
+  const channelId = typeof snippet.channelId === 'string' ? snippet.channelId.trim() : '';
+
+  if (description) {
+    const lines = description.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+
+    // 1. Check YouTube Music / Topic structured line right after "Provided to YouTube by"
+    const providedIndex = lines.findIndex((line) => /^provided to youtube by\b/i.test(line));
+    if (providedIndex >= 0) {
+      const nextLine = lines[providedIndex + 1] || '';
+      const dotIndex = nextLine.indexOf('·');
+      if (dotIndex !== -1) {
+        const afterDot = nextLine.slice(dotIndex + 1).trim().slice(0, 200);
+        if (afterDot) return afterDot;
+      }
+    }
+
+    // 2. Extract only the PRIMARY singer/vocal credit block before any original/cover/promo section.
+    const primaryCreditPattern = /^(?:singers?|vocals?|sung\s+by|performed\s+by)\s*[:\-–—]\s*(.+)$/i;
+    for (const line of lines) {
+      if (CREDIT_STOP_SECTION_PATTERN.test(line)) break;
+      if (/\boriginal\b/i.test(line)) continue;
+      const match = primaryCreditPattern.exec(line);
+      if (match && match[1]) {
+        const value = match[1].trim().slice(0, 200);
+        if (value) return value;
+      }
+    }
+  }
+
+  // 3. Channel fallback only for explicitly verified channel IDs (never display name).
+  if (channelId && VERIFIED_ARIJIT_CHANNEL_IDS.has(channelId)) {
+    return 'Arijit Singh';
+  }
+
+  return null;
+}
+
+function extractReleaseYear(snippet) {
+  if (!snippet || typeof snippet !== 'object') return null;
+  if (isCompilationOrMashup(snippet)) return null;
+
+  const description = typeof snippet.description === 'string' ? snippet.description : '';
+  if (!description) return null;
+
+  const isValidYear = (raw) => {
+    const year = Number.parseInt(raw, 10);
+    return Number.isInteger(year) && year >= 1900 && year <= 2100 ? year : null;
+  };
+
+  // 1. YouTube Music / Topic structured release line: "Released on: 1995-10-20"
+  const releasedOnMatch = /\breleased\s+on\s*[:\-–—]\s*(\d{4})(?:-\d{2}-\d{2})?/i.exec(description);
+  if (releasedOnMatch) {
+    const year = isValidYear(releasedOnMatch[1]);
+    if (year) return year;
+  }
+
+  // 2. Explicit original release year / film / movie release line
+  const originalReleaseMatch = /\boriginal\s+(?:release(?:\s+date|\s+year)?|year)\s*[:\-–—]\s*[^\r\n]{0,40}?\b((?:19|20)\d{2})\b/i.exec(description);
+  if (originalReleaseMatch) {
+    const year = isValidYear(originalReleaseMatch[1]);
+    if (year) return year;
+  }
+
+  const mediaMatch = /\b(?:film|movie)\s*[:\-–—]\s*[^\r\n]{1,80}?\(((?:19|20)\d{2})\)/i.exec(description);
+  if (mediaMatch) {
+    const year = isValidYear(mediaMatch[1]);
+    if (year) return year;
+  }
+
+  // 3. Explicit "Release Date:" / "Release Year:" label (excluding remaster/re-release lines)
+  const lines = description.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const labelPattern = /^(?:release\s+date|release\s+year|year\s+of\s+release|movie\s+year)\s*[:\-–—]\s*([^\r\n]{1,40})$/i;
+  for (const line of lines) {
+    if (/\b(?:remaster|re-?release|compilation|award|edition)\b/i.test(line)) continue;
+    const match = labelPattern.exec(line);
+    if (!match) continue;
+    const yearMatch = /\b((?:19|20)\d{2})\b/.exec(match[1]);
+    if (yearMatch) {
+      const year = isValidYear(yearMatch[1]);
+      if (year) return year;
+    }
+  }
+
+  // Intentionally do NOT fall back to ℗ / © copyright lines alone because
+  // re-releases and compilations often carry a later or 90s copyright year.
+  return null;
+}
+
 async function attachDurations(items, { apiKey, fetchImpl, timeoutMs, log }) {
   if (!items.length) return items;
 
   const detailsUrl = new URL(YOUTUBE_VIDEOS_ENDPOINT);
-  detailsUrl.searchParams.set('part', 'contentDetails');
+  detailsUrl.searchParams.set('part', 'contentDetails,snippet');
   detailsUrl.searchParams.set('id', items.map((item) => item.videoId).join(','));
   detailsUrl.searchParams.set('key', apiKey);
 
@@ -274,19 +412,36 @@ async function attachDurations(items, { apiKey, fetchImpl, timeoutMs, log }) {
     }
 
     const data = await readJsonResponse(response);
-    const durations = new Map();
+    const details = new Map();
     if (Array.isArray(data?.items)) {
       for (const item of data.items) {
         if (typeof item?.id !== 'string') continue;
         const seconds = parseIsoDuration(item?.contentDetails?.duration);
-        if (seconds !== null) durations.set(item.id, seconds);
+        const artistCredit = extractArtistCredit(item?.snippet);
+        const releaseYear = extractReleaseYear(item?.snippet);
+        details.set(item.id, {
+          durationSeconds: seconds,
+          artistCredit,
+          releaseYear,
+          isHindi: hasCredibleHindiEvidence(item?.snippet),
+          isCompilation: isCompilationOrMashup(item?.snippet),
+          isCover: isCoverOrTribute(item?.snippet),
+        });
       }
     }
 
-    return items.map((item) => ({
-      ...item,
-      durationSeconds: durations.get(item.videoId) ?? null,
-    }));
+    return items.map((item) => {
+      const info = details.get(item.videoId);
+      return {
+        ...item,
+        durationSeconds: info?.durationSeconds ?? null,
+        artistCredit: info?.artistCredit ?? null,
+        releaseYear: info?.releaseYear ?? null,
+        isHindi: Boolean(info?.isHindi),
+        isCompilation: Boolean(info?.isCompilation),
+        isCover: Boolean(info?.isCover),
+      };
+    });
   } catch (error) {
     const isAbort = error?.name === 'AbortError';
     log('warn', isAbort ? 'duration_lookup_timeout' : 'duration_lookup_error', {
