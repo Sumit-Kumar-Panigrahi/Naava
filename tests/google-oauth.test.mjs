@@ -5,8 +5,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { createAuthHandlers } from '../api/_lib/auth.js';
-import { serializeCookie } from '../api/_lib/http.js';
+import { createAuthHandlers } from '../server/auth.js';
+import { serializeCookie } from '../server/http.js';
 import {
   GOOGLE_AUTH_PATH,
   parseAuthCallbackHash,
@@ -584,11 +584,20 @@ test('client Google helpers navigate to the BFF start route and parse fixed call
 // ---------------------------------------------------------------------------
 
 test('Google OAuth routes, UI buttons, and client wiring are mounted without adding secrets or client token storage', () => {
-  assert.ok(existsSync(join(ROOT, 'api', 'auth', 'google.js')));
-  const route = readFileSync(join(ROOT, 'api', 'auth', 'google.js'), 'utf8');
+  assert.ok(existsSync(join(ROOT, 'api', 'auth.js')));
+  const route = readFileSync(join(ROOT, 'api', 'auth.js'), 'utf8');
   assert.match(route, /createAuthHandlers/);
-  assert.match(route, /\bgoogle\b/);
-  assert.match(route, /export default google/);
+  assert.match(route, /google: 'google'/);
+  assert.match(route, /export default createAuthRouteHandler\(\)/);
+
+  const vercel = JSON.parse(readFileSync(join(ROOT, 'vercel.json'), 'utf8'));
+  assert.ok(
+    vercel.rewrites.some(
+      (rewrite) =>
+        rewrite.source === '/api/auth/google' &&
+        rewrite.destination === '/api/auth?__naava_route=google',
+    ),
+  );
 
   const vite = readFileSync(join(ROOT, 'vite.config.js'), 'utf8');
   assert.ok(vite.includes("'/api/auth/google', handler: authHandlers.google"));
@@ -635,7 +644,7 @@ test('Google OAuth routes, UI buttons, and client wiring are mounted without add
   assert.ok(!cloud.includes('provider_token'));
   assert.ok(!cloud.includes('provider_refresh_token'));
 
-  const authServer = readFileSync(join(ROOT, 'api', '_lib', 'auth.js'), 'utf8');
+  const authServer = readFileSync(join(ROOT, 'server', 'auth.js'), 'utf8');
   assert.ok(authServer.includes('/auth/v1/authorize'));
   assert.ok(authServer.includes("provider', 'google'"));
   assert.ok(authServer.includes("code_challenge_method', 's256'"));

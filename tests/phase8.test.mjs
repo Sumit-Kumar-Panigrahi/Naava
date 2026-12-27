@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { createAuthHandlers } from '../api/_lib/auth.js';
+import { createAuthHandlers } from '../server/auth.js';
 import { resendSignupOtp, signupAccount, verifySignupOtp } from '../src/lib/cloud.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -947,13 +947,23 @@ test('OTP code and tokens are never stored in browser storage and new routes are
   const vite = readFileSync(join(ROOT, 'vite.config.js'), 'utf8');
   assert.ok(vite.includes("'/api/auth/verify-otp', handler: authHandlers.verifyOtp"));
   assert.ok(vite.includes("'/api/auth/resend-otp', handler: authHandlers.resendOtp"));
-  assert.ok(existsSync(join(ROOT, 'api', 'auth', 'verify-otp.js')));
-  assert.ok(existsSync(join(ROOT, 'api', 'auth', 'resend-otp.js')));
+  assert.ok(existsSync(join(ROOT, 'api', 'auth.js')));
 
-  const verifyRoute = readFileSync(join(ROOT, 'api', 'auth', 'verify-otp.js'), 'utf8');
-  const resendRoute = readFileSync(join(ROOT, 'api', 'auth', 'resend-otp.js'), 'utf8');
-  assert.ok(verifyRoute.includes('verifyOtp'));
-  assert.ok(resendRoute.includes('resendOtp'));
+  const authRoute = readFileSync(join(ROOT, 'api', 'auth.js'), 'utf8');
+  assert.ok(authRoute.includes("'verify-otp': 'verifyOtp'"));
+  assert.ok(authRoute.includes("'resend-otp': 'resendOtp'"));
+
+  const vercel = JSON.parse(readFileSync(join(ROOT, 'vercel.json'), 'utf8'));
+  for (const action of ['verify-otp', 'resend-otp']) {
+    assert.ok(
+      vercel.rewrites.some(
+        (rewrite) =>
+          rewrite.source === `/api/auth/${action}` &&
+          rewrite.destination === `/api/auth?__naava_route=${action}`,
+      ),
+      `vercel.json should rewrite /api/auth/${action} to the shared auth function`,
+    );
+  }
 
   const modals = readFileSync(join(ROOT, 'src', 'components', 'AccountModals.jsx'), 'utf8');
   assert.ok(modals.includes('Verify Your Email'));

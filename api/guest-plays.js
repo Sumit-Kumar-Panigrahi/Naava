@@ -10,8 +10,8 @@ import {
   sendError,
   sendJson,
   serializeCookie,
-} from './_lib/http.js';
-import { applySetCookies, getSupabaseConfig, resolveSession } from './_lib/supabase.js';
+} from '../server/http.js';
+import { applySetCookies, getSupabaseConfig, resolveSession } from '../server/supabase.js';
 
 export const GUEST_PLAY_LIMIT = 3;
 export const GUEST_PLAYS_COOKIE = 'naava_gp';

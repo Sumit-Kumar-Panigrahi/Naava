@@ -5,7 +5,7 @@ import searchHandler from './api/search.js'
 import artistHandler from './api/artist.js'
 import syncHandler from './api/sync.js'
 import guestPlaysHandler from './api/guest-plays.js'
-import { createAuthHandlers } from './api/_lib/auth.js'
+import { createAuthHandlers } from './server/auth.js'
 
 const authHandlers = createAuthHandlers()
 

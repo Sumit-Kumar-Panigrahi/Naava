@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    { "source": "/api/auth/session", "destination": "/api/auth?__naava_route=session" },
+    { "source": "/api/auth/login", "destination": "/api/auth?__naava_route=login" },
+    { "source": "/api/auth/signup", "destination": "/api/auth?__naava_route=signup" },
+    { "source": "/api/auth/verify-otp", "destination": "/api/auth?__naava_route=verify-otp" },
+    { "source": "/api/auth/resend-otp", "destination": "/api/auth?__naava_route=resend-otp" },
+    { "source": "/api/auth/logout", "destination": "/api/auth?__naava_route=logout" },
+    { "source": "/api/auth/recover", "destination": "/api/auth?__naava_route=recover" },
+    { "source": "/api/auth/password", "destination": "/api/auth?__naava_route=password" },
+    { "source": "/api/auth/google", "destination": "/api/auth?__naava_route=google" },
+    { "source": "/api/auth/callback", "destination": "/api/auth?__naava_route=callback" }
+  ]
+}

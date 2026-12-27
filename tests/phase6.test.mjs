@@ -4,9 +4,9 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { createAuthHandlers } from '../api/_lib/auth.js';
-import { createSyncHandler } from '../api/_lib/sync.js';
-import { getSupabaseConfig } from '../api/_lib/supabase.js';
+import { createAuthHandlers } from '../server/auth.js';
+import { createSyncHandler } from '../server/sync.js';
+import { getSupabaseConfig } from '../server/supabase.js';
 import {
   exchangeAuthCallback,
   fetchCloudLibrary,

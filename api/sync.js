@@ -1,4 +1,4 @@
-import { createSyncHandler } from './_lib/sync.js';
+import { createSyncHandler } from '../server/sync.js';
 
 const syncHandler = createSyncHandler();
 

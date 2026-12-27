@@ -30,11 +30,11 @@ Supabase (Auth + PostgREST + PostgreSQL with Row Level Security)
 
 Key implementation files:
 
-- `api/_lib/http.js` — JSON body limits, cookies, origin checks, rate limiter, safe errors.
-- `api/_lib/supabase.js` — server-only config validation, upstream fetch with timeouts, session resolution/refresh, cookie creation/clearing.
-- `api/_lib/auth.js` — auth endpoint handlers (also allows dependency injection for tests).
-- `api/_lib/sync.js` — authenticated sync handler; validates and sanitizes payloads before calling RPC.
-- `api/auth/*.js`, `api/sync.js` — thin route entry points; `vite.config.js` mounts the same handlers in dev/preview.
+- `server/http.js` — JSON body limits, cookies, origin checks, rate limiter, safe errors.
+- `server/supabase.js` — server-only config validation, upstream fetch with timeouts, session resolution/refresh, cookie creation/clearing.
+- `server/auth.js` — auth endpoint handlers (also allows dependency injection for tests).
+- `server/sync.js` — authenticated sync handler; validates and sanitizes payloads before calling RPC.
+- `api/auth.js`, `api/search.js`, `api/artist.js`, `api/sync.js`, `api/guest-plays.js` — the five Vercel function entry points; `vercel.json` rewrites each exact `/api/auth/*` URL to `api/auth.js` with an explicit route token, and `vite.config.js` mounts the same handlers in dev/preview. Shared server code lives in `server/` outside `api/` so Vercel does not deploy helpers as extra functions.
 - `supabase/schema.sql` — tables, RLS policies, new-user trigger, `get_library()` and `sync_library()` RPCs.
 - `src/lib/cloud.js` — client API wrapper, validation/sanitization, merge helper, callback hash/OAuth-marker parsers, Google start helper, status labels.
 - `src/hooks/useCloudAccount.js` — session boot, OAuth marker cleanup/error handling, auth actions, debounced sync, retry, race-safe replacement of local state.
@@ -159,6 +159,7 @@ The browser (`mergeLibraries` in `src/lib/library.js`) and SQL (`sync_library`) 
 - `tests/phase6.test.mjs` covers server config validation, unconfigured session/auth/sync behavior, signup/login/session/refresh/logout/recover/password/callback handlers with mocked Supabase fetch, cookie flags, origin/content-type/rate-limit/body-limit checks, token non-exposure, sync validation/error mapping, client API wrappers and fallback-to-unconfigured behavior, callback hash parsing, merge/tombstone/idempotency rules, and static schema/RLS/secret-placement assertions.
 - `tests/google-oauth.test.mjs` covers the Google start handler (PKCE S256 challenge/verifier cookie scope/flags, exact Supabase redirect URL, configuration/method/origin rejection), GET OAuth callback success and failure paths (PKCE exchange request shape, `/auth/v1/user` verification, session cookie flags, verifier clearing, fixed error markers, no token/code/verifier leakage, rate limiting, unconfigured/cross-origin/wrong-method handling), POST callback regression, client start/marker helpers, and static route/UI/wiring/secrecy assertions.
 - `tests/phase8.test.mjs` covers the signup OTP verify/resend handlers (success, invalid, expired, already-used, cooldown, rate limits, duplicate signup, cookie flags, token non-exposure), client OTP helpers, exact SEO/social metadata, logo/icon dimensions, sitemap/robots/manifest, email templates, and browser-storage secrecy assertions.
+- `tests/serverless-routing.test.mjs` covers the consolidated Vercel function layout (5 deployable files under `api/`, shared helpers outside `api/`), the exact `/api/auth/*` rewrite mapping to `api/auth.js`, explicit auth route dispatch for every handler, duplicate/unknown/missing route rejection, and method/parameter passthrough.
 - The temporary configured-mode browser suite mounts the real auth/sync handlers behind an in-memory fake Supabase and verifies signed-out form validation, signup email-confirmation state, login with local→cloud merge, HttpOnly cookie handling, pending→synced edits, failed-sync Retry recovery, logout preservation, recovery callback/password update, session expiry with re-login migration without duplicates, and a 320px mobile account drawer. The separate unconfigured UI suite verifies the existing disabled "Coming soon" placeholders and local-only flows.
 - Run `npm test`, `npm run lint`, `npm run build`, and scan `src/`, `api/`, `dist/` for secrets or `VITE_` API keys.
 

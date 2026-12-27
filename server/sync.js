@@ -1,4 +1,4 @@
-import { LIBRARY_VERSION, sanitizeLibrary } from '../../src/lib/library.js';
+import { LIBRARY_VERSION, sanitizeLibrary } from '../src/lib/library.js';
 import {
   createRateLimiter,
   getClientIp,

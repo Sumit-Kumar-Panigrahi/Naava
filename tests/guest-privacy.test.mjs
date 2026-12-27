@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { createSyncHandler } from '../api/_lib/sync.js';
+import { createSyncHandler } from '../server/sync.js';
 import { createEmptyLibrary } from '../src/hooks/useLibrary.js';
 import { mergeLibraries } from '../src/lib/library.js';
 
