@@ -30,8 +30,12 @@ function resolveRouteName(req) {
 
   const queryRoutes = parsed.searchParams.getAll(AUTH_ROUTE_QUERY_PARAM);
   if (parsed.pathname.startsWith(AUTH_ROUTE_PATH_PREFIX)) {
-    if (queryRoutes.length > 0) return '';
-    return parsed.pathname.slice(AUTH_ROUTE_PATH_PREFIX.length);
+    const pathRoute = parsed.pathname.slice(AUTH_ROUTE_PATH_PREFIX.length);
+    if (queryRoutes.length > 1) return '';
+    // Vercel rewrites keep the original public path and append the destination
+    // query token; accept both only when they identify the same action.
+    if (queryRoutes.length === 1 && queryRoutes[0] !== pathRoute) return '';
+    return pathRoute;
   }
   if (queryRoutes.length !== 1) return '';
   return queryRoutes[0];

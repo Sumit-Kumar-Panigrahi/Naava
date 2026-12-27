@@ -241,6 +241,7 @@ test('shared auth function dispatches every route, method, URL, and header uncha
     const method = index % 2 === 0 ? 'GET' : 'POST';
     const rewrittenUrl = `/api/auth?__naava_route=${routeName}&keep=1`;
     const directPathUrl = `/api/auth/${routeName}?keep=2`;
+    const vercelRewriteUrl = `/api/auth/${routeName}?__naava_route=${routeName}&keep=3`;
 
     const rewritten = await invoke(handler, {
       method,
@@ -267,8 +268,21 @@ test('shared auth function dispatches every route, method, URL, and header uncha
       url: directPathUrl,
       header: `${routeName}-path`,
     });
+
+    const vercelRewrite = await invoke(handler, {
+      method,
+      url: vercelRewriteUrl,
+      headers: { 'x-route-test': `${routeName}-vercel` },
+    });
+    assert.equal(vercelRewrite.status, 204);
+    assert.deepEqual(calls.at(-1), {
+      handlerName,
+      method,
+      url: vercelRewriteUrl,
+      header: `${routeName}-vercel`,
+    });
   }
-  assert.equal(calls.length, EXPECTED_AUTH_ROUTES.length * 2);
+  assert.equal(calls.length, EXPECTED_AUTH_ROUTES.length * 3);
 });
 
 test('shared auth function rejects missing, unknown, ambiguous, and duplicate routes with 404', async () => {
@@ -294,6 +308,8 @@ test('shared auth function rejects missing, unknown, ambiguous, and duplicate ro
     '/api/auth/unknown',
     '/api/auth/session/extra',
     '/api/auth/session?__naava_route=logout',
+    '/api/auth/session?__naava_route=',
+    '/api/auth/session?__naava_route=session&__naava_route=session',
     '/api/auth?__naava_route=session&__naava_route=logout',
     '/api/auth?__naava_route=constructor',
     '/api/auth?__naava_route=__proto__',
@@ -345,6 +361,12 @@ test('all consolidated auth endpoints behave correctly through the shared functi
   assert.equal(session.status, 200);
   assert.equal(session.body.configured, true);
   assert.equal(session.body.user, null);
+
+  const sessionViaVercelRewrite = await invoke(handler, {
+    url: '/api/auth/session?__naava_route=session',
+  });
+  assert.equal(sessionViaVercelRewrite.status, 200);
+  assert.deepEqual(sessionViaVercelRewrite.body, session.body);
 
   const login = await invoke(handler, {
     method: 'POST',
