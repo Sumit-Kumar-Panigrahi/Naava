@@ -71,7 +71,7 @@ export default function TopBar({
   };
 
   return (
-    <header className="sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-white/[0.06] bg-[#060608]/85 px-4 py-3.5 backdrop-blur-xl sm:px-6 lg:px-10">
+    <header className="top-bar sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-white/[0.06] bg-[#060608]/85 px-4 py-3.5 backdrop-blur-xl sm:px-6 lg:px-10">
       <form
         role="search"
         className="flex min-w-0 w-full max-w-xl items-center gap-3"

@@ -855,6 +855,8 @@ function App() {
     emptyHint = 'Try another language filter or check again later.';
   }
 
+  const hasVisibleMiniPlayer = Boolean(currentPlaybackSong && isMiniVisible && !isFullscreen);
+
   return (
     <div className="relative flex min-h-screen overflow-x-hidden bg-[#060608] text-zinc-100">
       <CinematicIntro isAppReady={!catalog.isLoading || Boolean(catalog.error)} />
@@ -869,7 +871,7 @@ function App() {
         onClick={() => setIsSidebarOpen((open) => !open)}
         aria-label={isSidebarOpen ? 'Close navigation' : 'Open navigation'}
         aria-expanded={isSidebarOpen}
-        className="fixed left-3.5 top-3.5 z-[70] inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#111115]/90 text-zinc-200 backdrop-blur-xl transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 lg:hidden"
+        className="mobile-menu-button fixed left-3.5 top-3.5 z-[70] inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#111115]/90 text-zinc-200 backdrop-blur-xl transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 lg:hidden"
       >
         {isSidebarOpen ? <X size={19} aria-hidden="true" /> : <Menu size={19} aria-hidden="true" />}
       </button>
@@ -1089,7 +1091,7 @@ function App() {
 
         <Footer
           onNavigate={handleNavigate}
-          hasMiniPlayer={Boolean(currentPlaybackSong && isMiniVisible && !isFullscreen)}
+          hasMiniPlayer={hasVisibleMiniPlayer}
           showLibrary={isAuthenticated}
         />
       </main>
@@ -1184,7 +1186,9 @@ function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-28 left-1/2 z-[150] -translate-x-1/2 rounded-full border border-white/10 bg-[#141414]/95 px-4 py-2 text-xs font-bold text-white shadow-2xl backdrop-blur-md animate-fade-in sm:bottom-32"
+          className={`fixed left-1/2 z-[150] -translate-x-1/2 rounded-full border border-white/10 bg-[#141414]/95 px-4 py-2 text-xs font-bold text-white shadow-2xl backdrop-blur-md animate-fade-in ${
+            hasVisibleMiniPlayer ? 'toast-above-mini' : 'bottom-6'
+          }`}
         >
           {toast}
         </div>

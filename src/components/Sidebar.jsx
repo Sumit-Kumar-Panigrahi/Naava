@@ -51,7 +51,7 @@ export default function Sidebar({
         isOpen ? 'translate-x-0' : '-translate-x-full'
       }`}
     >
-      <div className="flex h-full flex-col overflow-y-auto px-4 py-6">
+      <div className="sidebar-inner flex h-full flex-col overflow-y-auto px-4 py-6">
         <div className="mb-10 ml-12 pr-2 lg:ml-0">
           <img
             src="/brand/naava-logo-full.webp"

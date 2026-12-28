@@ -7,6 +7,7 @@ import {
   getUpcomingEntries,
 } from '../lib/queue.js';
 import { loadYouTubeIframeApi } from '../lib/youtubeIframe.js';
+import { createMediaSessionController } from '../lib/mediaSession.js';
 
 const YT_STATE = {
   ENDED: 0,
@@ -73,6 +74,9 @@ export function useMusicPlayer({ onPlaybackStarted, canStartTrack } = {}) {
   const currentSongRef = useRef(null);
   const onPlaybackStartedRef = useRef(onPlaybackStarted);
   const canStartTrackRef = useRef(canStartTrack);
+  const mediaControllerRef = useRef(null);
+  const mediaActionsRef = useRef({});
+  const currentTimeRef = useRef(0);
   const playbackStateRef = useRef({
     queue: [],
     currentIndex: -1,
@@ -428,22 +432,13 @@ export function useMusicPlayer({ onPlaybackStarted, canStartTrack } = {}) {
     startVideo(song.videoId);
   };
 
-  const togglePlay = () => {
+  const play = useCallback(() => {
     const song = currentSongRef.current;
-    if (!song) return;
+    if (!song?.videoId) return;
 
     const player = playerRef.current;
     if (!player || !playerReadyRef.current) {
       startVideo(song.videoId);
-      return;
-    }
-
-    if (isPlaying) {
-      try {
-        player.pauseVideo();
-      } catch {
-        setPlaybackError('Playback could not be paused. Please try again.');
-      }
       return;
     }
 
@@ -458,9 +453,9 @@ export function useMusicPlayer({ onPlaybackStarted, canStartTrack } = {}) {
     } catch {
       setPlaybackError('Playback could not be started. Please try again.');
     }
-  };
+  }, [startVideo]);
 
-  const pause = () => {
+  const pause = useCallback(() => {
     const player = playerRef.current;
     if (!player || !playerReadyRef.current) return;
     try {
@@ -468,9 +463,18 @@ export function useMusicPlayer({ onPlaybackStarted, canStartTrack } = {}) {
     } catch {
       // Ignore pause errors while the player is transitioning.
     }
+  }, []);
+
+  const togglePlay = () => {
+    if (!currentSongRef.current) return;
+    if (isPlaying) {
+      pause();
+      return;
+    }
+    play();
   };
 
-  const goToSibling = (direction) => {
+  const goToSibling = useCallback((direction) => {
     if (!queue.length || currentIndex < 0) return;
     const snapshot = { queue, currentIndex, shuffle, shuffleOrder, repeat };
     const targetIndex = getAdjacentIndex(snapshot, direction);
@@ -491,10 +495,10 @@ export function useMusicPlayer({ onPlaybackStarted, canStartTrack } = {}) {
 
     setCurrentIndex(targetIndex);
     startVideo(targetSong.videoId);
-  };
+  }, [queue, currentIndex, shuffle, shuffleOrder, repeat, replayCurrent, startVideo]);
 
-  const next = () => goToSibling(1);
-  const previous = () => goToSibling(-1);
+  const next = useCallback(() => goToSibling(1), [goToSibling]);
+  const previous = useCallback(() => goToSibling(-1), [goToSibling]);
 
   const toggleShuffle = () => {
     if (shuffle) {
@@ -588,7 +592,7 @@ export function useMusicPlayer({ onPlaybackStarted, canStartTrack } = {}) {
     stopPlayback();
   };
 
-  const seekTo = (seconds) => {
+  const seekTo = useCallback((seconds) => {
     const parsed = Number(seconds);
     if (!Number.isFinite(parsed)) return;
     const upperBound = duration > 0 ? duration : parsed;
@@ -601,7 +605,23 @@ export function useMusicPlayer({ onPlaybackStarted, canStartTrack } = {}) {
     } catch {
       // Ignore seeks while the player is resetting.
     }
-  };
+  }, [duration]);
+
+  const seekBy = useCallback((offsetSeconds) => {
+    const offset = Number(offsetSeconds);
+    if (!Number.isFinite(offset) || offset === 0) return;
+    const player = playerRef.current;
+    let baseTime = currentTimeRef.current;
+    if (player && playerReadyRef.current) {
+      try {
+        const liveTime = player.getCurrentTime?.();
+        if (Number.isFinite(liveTime)) baseTime = liveTime;
+      } catch {
+        // Fall back to the most recent UI time if the player is transitioning.
+      }
+    }
+    seekTo(baseTime + offset);
+  }, [seekTo]);
 
   const changeVolume = (value) => {
     const parsed = Number(value);
@@ -684,6 +704,65 @@ export function useMusicPlayer({ onPlaybackStarted, canStartTrack } = {}) {
     }
   };
 
+  useEffect(() => {
+    currentTimeRef.current = currentTime;
+  }, [currentTime]);
+
+  useEffect(() => {
+    mediaActionsRef.current = { play, pause, previous, next, seekTo, seekBy };
+  }, [play, pause, previous, next, seekTo, seekBy]);
+
+  useEffect(() => {
+    // Mirror the existing YouTube player in navigator.mediaSession when supported.
+    const controller = createMediaSessionController();
+    mediaControllerRef.current = controller;
+    controller.registerActionHandlers({
+      play: () => mediaActionsRef.current.play?.(),
+      pause: () => mediaActionsRef.current.pause?.(),
+      previous: () => mediaActionsRef.current.previous?.(),
+      next: () => mediaActionsRef.current.next?.(),
+      seekTo: (seconds) => mediaActionsRef.current.seekTo?.(seconds),
+      seekBy: (seconds) => mediaActionsRef.current.seekBy?.(seconds),
+    });
+
+    return () => {
+      controller.cleanup();
+      if (mediaControllerRef.current === controller) {
+        mediaControllerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const controller = mediaControllerRef.current;
+    if (!controller) return;
+    controller.updateMetadata(currentSong);
+    if (!currentSong) {
+      controller.setPlaybackState('none');
+      controller.clearPositionState();
+    }
+  }, [currentSong]);
+
+  useEffect(() => {
+    const controller = mediaControllerRef.current;
+    if (!controller) return;
+    if (!currentSong) {
+      controller.setPlaybackState('none');
+      return;
+    }
+    controller.setPlaybackState(isPlaying ? 'playing' : 'paused');
+  }, [currentSong, isPlaying]);
+
+  useEffect(() => {
+    const controller = mediaControllerRef.current;
+    if (!controller) return;
+    if (!currentSong || !Number.isFinite(duration) || duration <= 0) {
+      controller.clearPositionState();
+      return;
+    }
+    controller.setPositionState({ duration, position: currentTime, playbackRate: 1 });
+  }, [currentSong, currentTime, duration]);
+
   const upcoming = getUpcomingEntries({ queue, currentIndex, shuffle, shuffleOrder, repeat });
 
   return {
@@ -706,8 +785,9 @@ export function useMusicPlayer({ onPlaybackStarted, canStartTrack } = {}) {
     playCollection,
     playShuffled,
     playAtIndex,
-    togglePlay,
+    play,
     pause,
+    togglePlay,
     next,
     previous,
     toggleShuffle,

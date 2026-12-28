@@ -47,6 +47,17 @@ body {
   to { transform: rotate(360deg); }
 }
 
+@keyframes miniPlayerIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .intro-spinner {
   animation: introSpin 850ms linear infinite;
 }
@@ -111,11 +122,49 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .animate-fade-in,
-  .animate-scale-up {
+  .animate-scale-up,
+  .mini-player-card {
     animation: none;
   }
   .intro-spinner {
     animation-duration: 1.8s;
+  }
+}
+
+/* Safe-area aware app chrome for edge-to-edge mobile viewports. */
+.top-bar {
+  padding-top: calc(0.875rem + env(safe-area-inset-top, 0px));
+}
+
+.mobile-menu-button {
+  top: calc(0.875rem + env(safe-area-inset-top, 0px));
+  left: calc(0.875rem + env(safe-area-inset-left, 0px));
+}
+
+.sidebar-inner {
+  padding-top: calc(1.5rem + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px));
+  padding-left: calc(1rem + env(safe-area-inset-left, 0px));
+}
+
+@media (max-width: 639px) {
+  .top-bar {
+    padding-left: calc(1rem + env(safe-area-inset-left, 0px));
+    padding-right: calc(1rem + env(safe-area-inset-right, 0px));
+  }
+}
+
+@media (min-width: 640px) and (max-width: 1023px) {
+  .top-bar {
+    padding-left: calc(1.5rem + env(safe-area-inset-left, 0px));
+    padding-right: calc(1.5rem + env(safe-area-inset-right, 0px));
+  }
+}
+
+@media (min-width: 1024px) {
+  .top-bar {
+    padding-left: calc(2.5rem + env(safe-area-inset-left, 0px));
+    padding-right: calc(2.5rem + env(safe-area-inset-right, 0px));
   }
 }
 
@@ -143,10 +192,67 @@ body {
   border: 0;
 }
 
+/* Keep expanded player chrome clear of notches and gesture bars. */
+.player-expanded .player-top {
+  padding-top: max(1rem, env(safe-area-inset-top, 0px));
+}
+
+.player-expanded .player-footer {
+  padding-bottom: max(1.25rem, env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 768px) {
+  .player-expanded .player-top {
+    padding-top: max(1.5rem, env(safe-area-inset-top, 0px));
+  }
+
+  .player-expanded .player-footer {
+    padding-bottom: max(2rem, env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Floating in-app mini player. It lives inside NAAVA only, not over other apps. */
+.mini-player-shell {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+  z-index: 50;
+  pointer-events: none;
+  padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
+}
+
+.mini-player-card {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 64rem;
+  margin-inline: auto;
+  animation: miniPlayerIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (min-width: 1024px) {
+  .mini-player-shell {
+    left: 16rem;
+    right: 0;
+    bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+    padding-left: max(1.5rem, env(safe-area-inset-left, 0px));
+    padding-right: max(1.5rem, env(safe-area-inset-right, 0px));
+  }
+}
+
+.footer-with-mini {
+  padding-bottom: calc(7rem + env(safe-area-inset-bottom, 0px));
+}
+
+.toast-above-mini {
+  bottom: calc(7rem + env(safe-area-inset-bottom, 0px));
+}
+
 /* Compact expanded player for short landscape viewports (phones). */
 @media (max-height: 560px) and (orientation: landscape) {
   .player-expanded .player-top {
-    padding: 0.375rem 0.75rem;
+    padding: max(0.375rem, env(safe-area-inset-top, 0px)) max(0.75rem, env(safe-area-inset-right, 0px)) 0.375rem max(0.75rem, env(safe-area-inset-left, 0px));
   }
 
   .player-expanded .player-top-button {
@@ -176,7 +282,17 @@ body {
   }
 
   .player-expanded .player-footer {
-    padding: 0.375rem 0.75rem 0.5rem;
+    padding: 0.375rem max(0.75rem, env(safe-area-inset-right, 0px)) max(0.5rem, env(safe-area-inset-bottom, 0px)) max(0.75rem, env(safe-area-inset-left, 0px));
+  }
+
+  .mini-player-shell {
+    bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .mini-player-card {
+    border-radius: 1rem;
+    padding-top: 0.375rem;
+    padding-bottom: 0.375rem;
   }
 
   .player-expanded .player-title-row {

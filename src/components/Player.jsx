@@ -329,51 +329,60 @@ export default function Player({
 
       {/* Mini player */}
       {!overlayOpen && currentSong && isMiniVisible && (
-        <div className="pointer-events-none fixed bottom-0 left-0 right-0 z-50 lg:left-64">
+        <div className="mini-player-shell">
           <div
             role="region"
             aria-label="Mini player"
-            className="pointer-events-auto relative flex w-full items-center justify-between gap-2 overflow-hidden border-t border-white/[0.1] bg-[#0b0b0f]/95 px-3 py-2.5 shadow-[0_-12px_40px_rgba(0,0,0,0.65)] backdrop-blur-xl animate-fade-in sm:px-5 lg:px-8"
+            className="mini-player-card relative flex w-full items-center justify-between gap-1.5 overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0b0b0f]/95 px-2 py-2 shadow-[0_18px_50px_rgba(0,0,0,0.72)] backdrop-blur-xl sm:gap-3 sm:rounded-[1.35rem] sm:px-3 sm:py-2.5"
           >
             <div
               className="absolute left-0 top-0 h-0.5 rounded-full bg-gradient-to-r from-fuchsia-500 to-violet-500 transition-[width] duration-500"
               style={{ width: `${progressPercent}%` }}
-              aria-hidden="true"
+              role="progressbar"
+              aria-label="Playback progress"
+              aria-valuemin={0}
+              aria-valuemax={safeDuration > 0 ? Math.round(safeDuration) : 100}
+              aria-valuenow={safeDuration > 0 ? Math.round(safeTime) : 0}
             />
 
             <button
               type="button"
               onClick={onOpenExpanded}
               aria-label={`Open full player for ${title}`}
-              className="group flex min-w-0 flex-1 items-center gap-3 rounded-2xl p-1 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 sm:gap-4"
+              className="group flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-xl p-1 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 sm:gap-3.5 sm:rounded-2xl"
             >
               <div className="relative shrink-0">
                 <Thumbnail
                   src={currentSong.thumbnail}
                   alt={title}
-                  className="h-12 w-12 rounded-xl border border-white/10 sm:h-14 sm:w-14 sm:rounded-2xl"
+                  className="h-11 w-11 rounded-xl border border-white/10 sm:h-12 sm:w-12 sm:rounded-2xl"
                   iconSize={18}
                 />
                 <span className="absolute inset-0 flex items-center justify-center rounded-xl bg-black/45 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 sm:rounded-2xl">
                   <Maximize2 size={16} className="text-white" aria-hidden="true" />
                 </span>
               </div>
-              <div className="min-w-0 flex-1 pr-1">
-                <h4 className="mb-1 line-clamp-1 text-xs font-bold text-white sm:text-sm">{title}</h4>
-                <div className="flex items-center gap-2">
-                  <span className="truncate text-[9px] font-black uppercase leading-none tracking-[2px] text-fuchsia-500 sm:text-[10px]">
-                    {channel}
+              <div className="min-w-0 flex-1 pr-0.5">
+                <h4 className="mb-0.5 line-clamp-1 text-xs font-bold text-white sm:mb-1 sm:text-sm">{title}</h4>
+                <div className="flex items-center gap-1.5 sm:gap-2">
+                  <span className="truncate text-[9px] font-black uppercase leading-none tracking-[1.5px] text-fuchsia-500 sm:text-[10px] sm:tracking-[2px]">
+                    {channel || 'Unknown artist'}
                   </span>
                   <Disc
                     size={12}
                     className={`shrink-0 text-zinc-500 ${isPlaying ? 'animate-[spin_4s_linear_infinite]' : ''}`}
                     aria-hidden="true"
                   />
+                  <Maximize2
+                    size={12}
+                    className="ml-auto hidden shrink-0 text-zinc-600 transition-colors group-hover:text-zinc-300 sm:block"
+                    aria-hidden="true"
+                  />
                 </div>
               </div>
             </button>
 
-            <div className="flex shrink-0 items-center gap-1 pr-0.5 sm:gap-2 sm:pr-2">
+            <div className="flex shrink-0 items-center gap-0.5 pr-0.5 sm:gap-1.5 sm:pr-1">
               {onToggleLike && (
                 <button
                   type="button"
@@ -390,13 +399,13 @@ export default function Player({
                 </button>
               )}
 
-              <div className="flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-1 sm:gap-2.5 sm:px-3 sm:py-1.5">
+              <div className="flex items-center gap-0 rounded-full border border-white/[0.08] bg-white/[0.04] px-1 py-1 sm:gap-1 sm:px-1.5">
                 <button
                   type="button"
                   onClick={previous}
                   aria-label="Previous song"
                   title="Previous"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 active:scale-90"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 active:scale-90 sm:h-9 sm:w-9"
                 >
                   <SkipBack size={18} aria-hidden="true" />
                 </button>
@@ -404,12 +413,12 @@ export default function Player({
                   type="button"
                   onClick={togglePlay}
                   aria-label={isPlaying ? 'Pause' : 'Play'}
-                  className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-black shadow-lg transition-transform hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 active:scale-95 sm:h-10 sm:w-10"
+                  className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-black shadow-lg transition-transform hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 active:scale-95 sm:h-10 sm:w-10"
                 >
                   {isPlaying ? (
-                    <Pause size={17} fill="currentColor" aria-hidden="true" />
+                    <Pause size={18} fill="currentColor" aria-hidden="true" />
                   ) : (
-                    <Play size={17} fill="currentColor" className="ml-0.5" aria-hidden="true" />
+                    <Play size={18} fill="currentColor" className="ml-0.5" aria-hidden="true" />
                   )}
                 </button>
                 <button
@@ -417,7 +426,7 @@ export default function Player({
                   onClick={next}
                   aria-label="Next song"
                   title="Next"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 active:scale-90"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 active:scale-90 sm:h-9 sm:w-9"
                 >
                   <SkipForward size={18} aria-hidden="true" />
                 </button>
@@ -439,7 +448,7 @@ export default function Player({
                 onClick={onDismissMini}
                 aria-label="Close mini player"
                 title="Close mini player"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-white/5 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 sm:h-9 sm:w-9"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-white/5 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400 sm:h-9 sm:w-9"
               >
                 <X size={18} aria-hidden="true" />
               </button>

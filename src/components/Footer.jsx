@@ -6,7 +6,7 @@ export default function Footer({ onNavigate, hasMiniPlayer = false, showLibrary 
     <footer
       aria-label="Site footer"
       className={`mt-16 border-t border-white/[0.07] bg-[#070709] px-4 pt-10 sm:px-6 sm:pt-12 lg:px-12 ${
-        hasMiniPlayer ? 'pb-36 sm:pb-32' : 'pb-10 sm:pb-12'
+        hasMiniPlayer ? 'footer-with-mini' : 'pb-10 sm:pb-12'
       }`}
     >
       <div className="mx-auto grid max-w-[1440px] grid-cols-2 gap-x-6 gap-y-8 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)] md:gap-10">
