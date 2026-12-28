@@ -717,106 +717,6 @@ function App() {
           onShuffle={handleShuffleCollection}
           onOpenArtist={handleOpenArtist}
         />
-        {showPersonalizedShelves && (
-          <div className="space-y-2">
-            <RecommendationShelf
-              id="rec-rediscover-heading"
-              badge="From your library"
-              title="Rediscover Your Music"
-              description="Songs you liked, ready to hear again."
-              songs={rediscoverSongs}
-              currentSongId={player.currentSong?.videoId}
-              isPlaying={player.isPlaying}
-              likedSongs={likedSongs}
-              onPlaySong={handlePlaySong}
-              onToggleLike={handleToggleLike}
-              onAddToQueue={handleAddToQueue}
-              onPlayNext={handlePlayNext}
-              onAddToPlaylist={handleRequestAddToPlaylist}
-              onOpenArtist={handleOpenArtist}
-            />
-
-            <RecommendationShelf
-              id="rec-made-for-you-heading"
-              badge="Personalized mix"
-              title="Made For You"
-              description="A mix shaped by your listening."
-              songs={madeForYou.items}
-              currentSongId={player.currentSong?.videoId}
-              isPlaying={player.isPlaying}
-              likedSongs={likedSongs}
-              onPlaySong={handlePlaySong}
-              onToggleLike={handleToggleLike}
-              onAddToQueue={handleAddToQueue}
-              onPlayNext={handlePlayNext}
-              onAddToPlaylist={handleRequestAddToPlaylist}
-              onOpenArtist={handleOpenArtist}
-            />
-
-            <RecommendationShelf
-              id="rec-trending-for-you-heading"
-              badge="Matched to you"
-              title="Trending For You"
-              description={
-                trendingForYou.preferredLanguage
-                  ? `Popular music matched to your ${trendingForYou.preferredLanguage.charAt(0).toUpperCase()}${trendingForYou.preferredLanguage.slice(1)} interests.`
-                  : 'Popular music matched to your interests.'
-              }
-              songs={trendingForYou.items}
-              currentSongId={player.currentSong?.videoId}
-              isPlaying={player.isPlaying}
-              likedSongs={likedSongs}
-              onPlaySong={handlePlaySong}
-              onToggleLike={handleToggleLike}
-              onAddToQueue={handleAddToQueue}
-              onPlayNext={handlePlayNext}
-              onAddToPlaylist={handleRequestAddToPlaylist}
-              onOpenArtist={handleOpenArtist}
-            />
-
-            <RecommendationShelf
-              id="rec-because-liked-heading"
-              badge={artistRecs.likedSeed?.channelName ? `More from ${artistRecs.likedSeed.channelName}` : 'From your likes'}
-              title="Because You Liked This"
-              description={
-                artistRecs.likedSeed?.songTitle
-                  ? `Recent uploads from the channel behind “${artistRecs.likedSeed.songTitle}”.`
-                  : 'Recent uploads from a channel you liked.'
-              }
-              songs={artistRecs.becauseYouLikedSongs}
-              currentSongId={player.currentSong?.videoId}
-              isPlaying={player.isPlaying}
-              likedSongs={likedSongs}
-              onPlaySong={handlePlaySong}
-              onToggleLike={handleToggleLike}
-              onAddToQueue={handleAddToQueue}
-              onPlayNext={handlePlayNext}
-              onAddToPlaylist={handleRequestAddToPlaylist}
-              onOpenArtist={handleOpenArtist}
-            />
-
-            <RecommendationShelf
-              id="rec-based-recent-heading"
-              badge={artistRecs.recentSeed?.channelName ? `More from ${artistRecs.recentSeed.channelName}` : 'From your listening'}
-              title="Based On Your Recent Listening"
-              description={
-                artistRecs.recentSeed?.channelName
-                  ? `More uploads from ${artistRecs.recentSeed.channelName}, excluding songs you already played.`
-                  : 'More uploads from artists in your recent listening.'
-              }
-              songs={artistRecs.basedOnRecentSongs}
-              currentSongId={player.currentSong?.videoId}
-              isPlaying={player.isPlaying}
-              likedSongs={likedSongs}
-              onPlaySong={handlePlaySong}
-              onToggleLike={handleToggleLike}
-              onAddToQueue={handleAddToQueue}
-              onPlayNext={handlePlayNext}
-              onAddToPlaylist={handleRequestAddToPlaylist}
-              onOpenArtist={handleOpenArtist}
-            />
-          </div>
-        )}
         <div className="mb-5 flex flex-wrap items-end justify-between gap-2">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">
@@ -1240,6 +1140,107 @@ function App() {
                   emptyMessage={emptyMessage}
                   emptyHint={emptyHint}
                 />
+              )}
+
+              {showPersonalizedShelves && (
+                <div className="mt-10 space-y-2">
+                  <RecommendationShelf
+                    id="rec-rediscover-heading"
+                    badge="From your library"
+                    title="Rediscover Your Music"
+                    description="Songs you liked, ready to hear again."
+                    songs={rediscoverSongs}
+                    currentSongId={player.currentSong?.videoId}
+                    isPlaying={player.isPlaying}
+                    likedSongs={likedSongs}
+                    onPlaySong={handlePlaySong}
+                    onToggleLike={handleToggleLike}
+                    onAddToQueue={handleAddToQueue}
+                    onPlayNext={handlePlayNext}
+                    onAddToPlaylist={handleRequestAddToPlaylist}
+                    onOpenArtist={handleOpenArtist}
+                  />
+
+                  <RecommendationShelf
+                    id="rec-because-liked-heading"
+                    badge={artistRecs.likedSeed?.channelName ? `More from ${artistRecs.likedSeed.channelName}` : 'From your likes'}
+                    title="Because You Liked This"
+                    description={
+                      artistRecs.likedSeed?.songTitle
+                        ? `Recent uploads from the channel behind “${artistRecs.likedSeed.songTitle}”.`
+                        : 'Recent uploads from a channel you liked.'
+                    }
+                    songs={artistRecs.becauseYouLikedSongs}
+                    currentSongId={player.currentSong?.videoId}
+                    isPlaying={player.isPlaying}
+                    likedSongs={likedSongs}
+                    onPlaySong={handlePlaySong}
+                    onToggleLike={handleToggleLike}
+                    onAddToQueue={handleAddToQueue}
+                    onPlayNext={handlePlayNext}
+                    onAddToPlaylist={handleRequestAddToPlaylist}
+                    onOpenArtist={handleOpenArtist}
+                  />
+
+                  <RecommendationShelf
+                    id="rec-made-for-you-heading"
+                    badge="Personalized mix"
+                    title="Made For You"
+                    description="A mix shaped by your listening."
+                    songs={madeForYou.items}
+                    currentSongId={player.currentSong?.videoId}
+                    isPlaying={player.isPlaying}
+                    likedSongs={likedSongs}
+                    onPlaySong={handlePlaySong}
+                    onToggleLike={handleToggleLike}
+                    onAddToQueue={handleAddToQueue}
+                    onPlayNext={handlePlayNext}
+                    onAddToPlaylist={handleRequestAddToPlaylist}
+                    onOpenArtist={handleOpenArtist}
+                  />
+
+                  <RecommendationShelf
+                    id="rec-trending-for-you-heading"
+                    badge="Matched to you"
+                    title="Trending For You"
+                    description={
+                      trendingForYou.preferredLanguage
+                        ? `Popular music matched to your ${trendingForYou.preferredLanguage.charAt(0).toUpperCase()}${trendingForYou.preferredLanguage.slice(1)} interests.`
+                        : 'Popular music matched to your interests.'
+                    }
+                    songs={trendingForYou.items}
+                    currentSongId={player.currentSong?.videoId}
+                    isPlaying={player.isPlaying}
+                    likedSongs={likedSongs}
+                    onPlaySong={handlePlaySong}
+                    onToggleLike={handleToggleLike}
+                    onAddToQueue={handleAddToQueue}
+                    onPlayNext={handlePlayNext}
+                    onAddToPlaylist={handleRequestAddToPlaylist}
+                    onOpenArtist={handleOpenArtist}
+                  />
+
+                  <RecommendationShelf
+                    id="rec-based-recent-heading"
+                    badge={artistRecs.recentSeed?.channelName ? `More from ${artistRecs.recentSeed.channelName}` : 'From your listening'}
+                    title="Based On Your Recent Listening"
+                    description={
+                      artistRecs.recentSeed?.channelName
+                        ? `More uploads from ${artistRecs.recentSeed.channelName}, excluding songs you already played.`
+                        : 'More uploads from artists in your recent listening.'
+                    }
+                    songs={artistRecs.basedOnRecentSongs}
+                    currentSongId={player.currentSong?.videoId}
+                    isPlaying={player.isPlaying}
+                    likedSongs={likedSongs}
+                    onPlaySong={handlePlaySong}
+                    onToggleLike={handleToggleLike}
+                    onAddToQueue={handleAddToQueue}
+                    onPlayNext={handlePlayNext}
+                    onAddToPlaylist={handleRequestAddToPlaylist}
+                    onOpenArtist={handleOpenArtist}
+                  />
+                </div>
               )}
             </>
           )}
