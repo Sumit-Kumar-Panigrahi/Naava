@@ -1,70 +1,111 @@
-# 🎵 Naava
+# NAAVA — Beyond the Sound
 
-It's a music website called **Naava** — clean, fast, and actually fun to use. I wanted to practice building a real-world UI with React and Tailwind, and music players felt like the perfect challenge because there's a lot of moving pieces: the player controls, the song list, the UI state... yeah, it was a good time.
+**A music discovery and listening platform built with a focus on personalization, performance, and user experience.**
 
-You can check the live version here 👉 **[naava-eta.vercel.app](https://naava-eta.vercel.app)**
+🌐 **Live Demo:** https://naava-eta.vercel.app/  
+💻 **Repository:** https://github.com/Sumit-Kumar-Panigrahi/Naava
 
-## 🛠️ What's under the hood
+## About
 
-Nothing fancy, just a solid modern stack:
+NAAVA started as an idea to build a better music discovery experience while exploring modern full-stack development.
 
-- **React 19** — the UI is all components, hooks, the usual React way of doing things
-- **Vite** — because life's too short for slow dev servers
-- **Tailwind CSS 4** — styling without losing your mind
-- **Lucide React** — for all the little icons throughout the UI
+What began as a music web app gradually evolved into a project involving third-party API integration, authentication, cloud data synchronization, recommendation logic, and performance optimization.
 
-## 🚀 Running it locally
+The goal was not just to build another music player, but to understand how different parts of a real-world web application work together.
 
-Pretty straightforward. Clone it, install stuff, run it.
+## Key Features
+
+- **Music Discovery:** Search and explore trending tracks, new releases, categories, and artists using YouTube data.
+- **Personalized Recommendations:** A recommendation engine that uses listening activity, liked songs, playlists, artist preferences, and language signals to rank music.
+- **Music Library:** Manage liked songs, playlists, and recently played tracks.
+- **Custom Music Player:** Queue management, shuffle, repeat, playback controls, and mini/expanded player.
+- **Authentication:** Email/password authentication, Google Sign-In, and password recovery.
+- **Cloud Synchronization:** Sync user libraries across sessions using Supabase.
+- **Guest Access:** Explore the platform without creating an account, with a limited guest listening experience.
+
+## Technical Stack
+
+| Technology | Role |
+|---|---|
+| React 19 | Component-based frontend |
+| Vite | Development and build tooling |
+| Tailwind CSS 4 | UI styling |
+| JavaScript | Application logic |
+| YouTube Data API v3 | Music search and metadata |
+| YouTube IFrame Player API | Playback integration |
+| Supabase | Authentication, PostgreSQL and RLS |
+| Vercel | Hosting and serverless functions |
+
+## Engineering Highlights
+
+Some of the interesting engineering work behind NAAVA:
+
+- **API efficiency:** Implemented caching, request deduplication, and in-flight request coalescing to reduce unnecessary YouTube API requests.
+- **Recommendation logic:** Built a weighted ranking system that balances familiar tracks with music discovery, including freshness and diversity considerations.
+- **Authentication security:** Implemented a server-side authentication flow with PKCE and secure HTTP-only cookies.
+- **Data isolation:** Used Supabase Row Level Security to protect user-specific library data.
+- **Guest access protection:** Implemented server-side guest play limits.
+- **Deployment optimization:** Consolidated serverless API routes to work within Vercel Hobby function limits.
+
+## Run Locally
+
+**Prerequisites:** Node.js and npm, along with your own Supabase and Google Cloud credentials.
+
+Clone the repository:
 
 ```bash
 git clone https://github.com/Sumit-Kumar-Panigrahi/Naava.git
 cd Naava
+```
+
+Install dependencies:
+
+```bash
 npm install
+```
+
+Create a `.env.local` file in the project root:
+
+```env
+SUPABASE_URL=your_supabase_url
+SUPABASE_ANON_KEY=your_supabase_anon_key
+APP_ORIGIN=http://localhost:5173
+GUEST_COOKIE_SECRET=your_guest_cookie_secret
+YOUTUBE_API_KEY=your_youtube_api_key
+```
+
+Start the development server:
+
+```bash
 npm run dev
 ```
 
-Open `http://localhost:5173` and you're good.
-
-> You'll need Node.js v18 or higher. If `npm run dev` throws an error, that's probably why.
-
-### Accounts and cloud sync (optional)
-
-Naava works without any account setup: likes, playlists, and recently played tracks stay in your browser's local storage, and account buttons show honest placeholders. To enable real authentication (email/password, email OTP, and Google sign-in) and cross-device library sync with Supabase, configure the server-only environment variables from `.env.example` and run `supabase/schema.sql` in your Supabase project. See **[docs/phase6-auth-cloud-sync.md](docs/phase6-auth-cloud-sync.md)** for architecture, env vars, schema/RLS, setup, and limitations, and **[docs/phase8-branding-seo-auth.md](docs/phase8-branding-seo-auth.md)** for the signup email-OTP flow, SEO/brand assets, and the required Supabase email-template/dashboard setup. Never put Supabase keys or `YOUTUBE_API_KEY` in `VITE_` variables.
-
----
-
-## 📂 How the code is organized
-
-```
-Naava/
-├── public/        # Static stuff — favicon, images, etc.
-├── src/           # All the actual code lives here
-│   ├── components/    # Reusable pieces of UI
-│   ├── pages/         # The different screens/views
-│   └── App.jsx        # Where everything comes together
-├── index.html
-├── vite.config.js
-└── package.json
-```
-Nothing unusual. If you've worked with a Vite + React project before, you'll feel right at home.
-
-## 📦 Building for production
+Create a production build:
 
 ```bash
 npm run build
 ```
 
-This spits out a `dist/` folder with everything minified and ready to ship. I'm hosting it on Vercel — just connect your repo and it auto-deploys on every push. Zero config needed.
+Never commit `.env.local` or expose private credentials.
 
-## 🐛 Found a bug? Have an idea?
+## Developer
 
-Open an issue or just fork it and send a PR. I'm genuinely open to feedback — especially on the UI/UX side since I'm still learning what "good design" really means in practice.
+**Sumit Kumar Panigrahi**  
 
-## 👋 About me
+NAAVA is an independently developed project. I worked on its frontend, backend APIs, authentication flow, database integration, recommendation system, and deployment setup.
 
-I'm **Sumit Kumar Panigrahi**, a Full Stack Developer who builds things and then immediately wants to rebuild them better.
+**GitHub:** [Sumit Kumar Panigrahi](https://github.com/Sumit-Kumar-Panigrahi)
 
-- GitHub: [@Sumit-Kumar-Panigrahi](https://github.com/Sumit-Kumar-Panigrahi)
+## License
 
-Thanks for checking out Naava. Hope you like it as much as I liked building it. 🎧
+Copyright © 2026 Sumit Kumar Panigrahi. All rights reserved.
+
+The original source code, design, branding, and assets may not be copied, modified, or redistributed without prior written permission.
+
+---
+
+<p align="center">
+  <strong>NAAVA — Beyond the Sound.</strong>
+  <br/>
+  Built with curiosity and a lot of music.
+</p>
