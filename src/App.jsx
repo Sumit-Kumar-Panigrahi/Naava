@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Menu, Play, Shuffle, Trash2, X } from 'lucide-react';
 import AccountModals from './components/AccountModals.jsx';
 import AddToPlaylistModal from './components/AddToPlaylistModal.jsx';
@@ -14,11 +14,13 @@ import PlaylistDetail from './components/PlaylistDetail.jsx';
 import PlaylistFormModal from './components/PlaylistFormModal.jsx';
 import PlaylistsView from './components/PlaylistsView.jsx';
 import QueuePanel from './components/QueuePanel.jsx';
+import RecommendationShelf from './components/RecommendationShelf.jsx';
 import ResultsGrid from './components/ResultsGrid.jsx';
 import { SearchChannelsPanel, SearchCollectionsPanel } from './components/SearchInsights.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import TopBar from './components/TopBar.jsx';
 import { useCatalog } from './hooks/useCatalog.js';
+import { useArtistRecommendations } from './hooks/useArtistRecommendations.js';
 import { useCloudAccount } from './hooks/useCloudAccount.js';
 import { useLibrary } from './hooks/useLibrary.js';
 import { useMusicPlayer } from './hooks/useMusicPlayer.js';
@@ -40,6 +42,13 @@ import {
   findById,
 } from './lib/discovery.js';
 import { buildRelatedSearches, deriveSearchChannels } from './lib/searchExperience.js';
+import {
+  buildMadeForYouList,
+  buildRediscoverList,
+  buildTrendingForYou,
+  createEmptyTasteProfile,
+  extractTasteProfile,
+} from './lib/recommendations.js';
 
 const PRIVATE_VIEWS = new Set(['Liked Songs', 'Recently Played', 'Playlists']);
 const nowMs = () => Date.now();
@@ -644,6 +653,53 @@ function App() {
       : 'Search for songs, artists, or music keywords.';
   }
 
+  const showPersonalizedShelves =
+    isAuthenticated &&
+    Boolean(activeUserId) &&
+    activeCategory === 'Discover' &&
+    discoverCategory.id === 'popular';
+
+  const tasteProfile = useMemo(() => {
+    if (!isAuthenticated || !activeUserId) return createEmptyTasteProfile();
+    return extractTasteProfile(library.library, searchHistory);
+  }, [isAuthenticated, activeUserId, library.library, searchHistory]);
+
+  const rediscoverSongs = useMemo(() => {
+    if (!showPersonalizedShelves || !tasteProfile.hasEnoughData) return [];
+    return buildRediscoverList(library.library, { limit: 10 });
+  }, [showPersonalizedShelves, tasteProfile.hasEnoughData, library.library]);
+
+  const madeForYou = useMemo(() => {
+    if (!showPersonalizedShelves || !tasteProfile.hasEnoughData) {
+      return { items: [], isPersonalized: false };
+    }
+    const candidatePool = catalog.cachedPool.length > 0 ? catalog.cachedPool : catalog.items;
+    return buildMadeForYouList(candidatePool, tasteProfile, {
+      limit: 10,
+      maxPerChannel: 2,
+      familiarRatio: 0.6,
+    });
+  }, [showPersonalizedShelves, tasteProfile, catalog.cachedPool, catalog.items]);
+
+  const trendingForYou = useMemo(() => {
+    if (!showPersonalizedShelves || !tasteProfile.hasEnoughData) {
+      return { items: [], preferredLanguage: null, isPersonalized: false };
+    }
+    const trendingSource = catalog.cachedTrendingPool.length > 0
+      ? catalog.cachedTrendingPool
+      : catalog.items;
+    return buildTrendingForYou(trendingSource, tasteProfile, {
+      limit: 10,
+      maxPerChannel: 2,
+    });
+  }, [showPersonalizedShelves, tasteProfile, catalog.cachedTrendingPool, catalog.items]);
+
+  const artistRecs = useArtistRecommendations({
+    enabled: showPersonalizedShelves,
+    activeUserId,
+    library: isAuthenticated && activeUserId ? library.library : null,
+  });
+
   let controls = null;
   if (activeCategory === 'Discover') {
     controls = (
@@ -661,6 +717,106 @@ function App() {
           onShuffle={handleShuffleCollection}
           onOpenArtist={handleOpenArtist}
         />
+        {showPersonalizedShelves && (
+          <div className="space-y-2">
+            <RecommendationShelf
+              id="rec-rediscover-heading"
+              badge="From your library"
+              title="Rediscover Your Music"
+              description="Songs you liked, ready to hear again."
+              songs={rediscoverSongs}
+              currentSongId={player.currentSong?.videoId}
+              isPlaying={player.isPlaying}
+              likedSongs={likedSongs}
+              onPlaySong={handlePlaySong}
+              onToggleLike={handleToggleLike}
+              onAddToQueue={handleAddToQueue}
+              onPlayNext={handlePlayNext}
+              onAddToPlaylist={handleRequestAddToPlaylist}
+              onOpenArtist={handleOpenArtist}
+            />
+
+            <RecommendationShelf
+              id="rec-made-for-you-heading"
+              badge="Personalized mix"
+              title="Made For You"
+              description="A mix shaped by your listening."
+              songs={madeForYou.items}
+              currentSongId={player.currentSong?.videoId}
+              isPlaying={player.isPlaying}
+              likedSongs={likedSongs}
+              onPlaySong={handlePlaySong}
+              onToggleLike={handleToggleLike}
+              onAddToQueue={handleAddToQueue}
+              onPlayNext={handlePlayNext}
+              onAddToPlaylist={handleRequestAddToPlaylist}
+              onOpenArtist={handleOpenArtist}
+            />
+
+            <RecommendationShelf
+              id="rec-trending-for-you-heading"
+              badge="Matched to you"
+              title="Trending For You"
+              description={
+                trendingForYou.preferredLanguage
+                  ? `Popular music matched to your ${trendingForYou.preferredLanguage.charAt(0).toUpperCase()}${trendingForYou.preferredLanguage.slice(1)} interests.`
+                  : 'Popular music matched to your interests.'
+              }
+              songs={trendingForYou.items}
+              currentSongId={player.currentSong?.videoId}
+              isPlaying={player.isPlaying}
+              likedSongs={likedSongs}
+              onPlaySong={handlePlaySong}
+              onToggleLike={handleToggleLike}
+              onAddToQueue={handleAddToQueue}
+              onPlayNext={handlePlayNext}
+              onAddToPlaylist={handleRequestAddToPlaylist}
+              onOpenArtist={handleOpenArtist}
+            />
+
+            <RecommendationShelf
+              id="rec-because-liked-heading"
+              badge={artistRecs.likedSeed?.channelName ? `More from ${artistRecs.likedSeed.channelName}` : 'From your likes'}
+              title="Because You Liked This"
+              description={
+                artistRecs.likedSeed?.songTitle
+                  ? `Recent uploads from the channel behind “${artistRecs.likedSeed.songTitle}”.`
+                  : 'Recent uploads from a channel you liked.'
+              }
+              songs={artistRecs.becauseYouLikedSongs}
+              currentSongId={player.currentSong?.videoId}
+              isPlaying={player.isPlaying}
+              likedSongs={likedSongs}
+              onPlaySong={handlePlaySong}
+              onToggleLike={handleToggleLike}
+              onAddToQueue={handleAddToQueue}
+              onPlayNext={handlePlayNext}
+              onAddToPlaylist={handleRequestAddToPlaylist}
+              onOpenArtist={handleOpenArtist}
+            />
+
+            <RecommendationShelf
+              id="rec-based-recent-heading"
+              badge={artistRecs.recentSeed?.channelName ? `More from ${artistRecs.recentSeed.channelName}` : 'From your listening'}
+              title="Based On Your Recent Listening"
+              description={
+                artistRecs.recentSeed?.channelName
+                  ? `More uploads from ${artistRecs.recentSeed.channelName}, excluding songs you already played.`
+                  : 'More uploads from artists in your recent listening.'
+              }
+              songs={artistRecs.basedOnRecentSongs}
+              currentSongId={player.currentSong?.videoId}
+              isPlaying={player.isPlaying}
+              likedSongs={likedSongs}
+              onPlaySong={handlePlaySong}
+              onToggleLike={handleToggleLike}
+              onAddToQueue={handleAddToQueue}
+              onPlayNext={handlePlayNext}
+              onAddToPlaylist={handleRequestAddToPlaylist}
+              onOpenArtist={handleOpenArtist}
+            />
+          </div>
+        )}
         <div className="mb-5 flex flex-wrap items-end justify-between gap-2">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">

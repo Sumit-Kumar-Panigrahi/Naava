@@ -82,11 +82,37 @@ export function normalizeCatalogItems(rawItems) {
   return normalized;
 }
 
-export async function fetchCatalog({ query, order = 'relevance', recency = 'any' }, { signal } = {}) {
-  const url = buildCatalogUrl({ query, order, recency });
+const inFlightCatalogRequests = new Map();
+
+function createAbortError() {
+  const error = new Error('The operation was aborted.');
+  error.name = 'AbortError';
+  return error;
+}
+
+function raceWithAbort(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(createAbortError());
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(createAbortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+async function performCatalogFetch(url, query) {
   let response;
   try {
-    response = await fetch(url, { signal, headers: { Accept: 'application/json' } });
+    response = await fetch(url, { headers: { Accept: 'application/json' } });
   } catch (error) {
     if (error?.name === 'AbortError') throw error;
     throw new CatalogError('Unable to reach the music service. Check your connection and try again.', {
@@ -121,4 +147,21 @@ export async function fetchCatalog({ query, order = 'relevance', recency = 'any'
     query: typeof data.query === 'string' ? data.query : query,
     totalResults: Number.isFinite(data.totalResults) ? data.totalResults : null,
   };
+}
+
+export async function fetchCatalog({ query, order = 'relevance', recency = 'any' }, { signal } = {}) {
+  const url = buildCatalogUrl({ query, order, recency });
+  if (signal?.aborted) throw createAbortError();
+
+  let shared = inFlightCatalogRequests.get(url);
+  if (!shared) {
+    shared = performCatalogFetch(url, query).finally(() => {
+      if (inFlightCatalogRequests.get(url) === shared) {
+        inFlightCatalogRequests.delete(url);
+      }
+    });
+    inFlightCatalogRequests.set(url, shared);
+  }
+
+  return raceWithAbort(shared, signal);
 }

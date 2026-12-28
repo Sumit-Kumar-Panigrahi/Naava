@@ -22,9 +22,12 @@ const DEPLOYMENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const ALLOWED_QUERY_PARAMETERS = new Set(['channelId', 'name', 'dpl']);
 const HIDDEN_TITLES = new Set(['private video', 'deleted video']);
 
-const QUOTA_REASONS = new Set([
+const DAILY_QUOTA_REASONS = new Set([
   'quotaExceeded',
   'dailyLimitExceeded',
+]);
+
+const RATE_LIMIT_REASONS = new Set([
   'rateLimitExceeded',
   'userRateLimitExceeded',
 ]);
@@ -315,6 +318,7 @@ export function createArtistHandler(options = {}) {
   const upstreamTimeoutMs = options.upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS;
 
   const cache = new Map();
+  const inFlight = new Map();
   const rateBuckets = new Map();
 
   const log = (level, event, details = {}) => {
@@ -326,31 +330,43 @@ export function createArtistHandler(options = {}) {
     }
   };
 
-  const forwardUpstreamError = (res, status, data) => {
+  const mapUpstreamError = (status, data) => {
     const reasons = extractUpstreamReasons(data?.error);
-    const isQuotaError =
-      status === 429 || reasons.some((reason) => QUOTA_REASONS.has(reason));
+    const isDailyQuotaError = reasons.some((reason) => DAILY_QUOTA_REASONS.has(reason));
+    const isRateLimitError =
+      !isDailyQuotaError &&
+      (status === 429 || reasons.some((reason) => RATE_LIMIT_REASONS.has(reason)));
     const isConfigurationError = reasons.some((reason) => CONFIGURATION_REASONS.has(reason));
 
     log('error', 'upstream_error', { status, reasons });
 
-    if (isQuotaError) {
-      sendError(
-        res,
-        503,
-        'QUOTA_EXCEEDED',
-        'Artist information is temporarily unavailable because the service quota has been reached. Please try again later.',
-      );
-    } else if (isConfigurationError) {
-      sendError(
-        res,
-        503,
-        'CONFIGURATION_ERROR',
-        'Artist information is not configured correctly on the server. Please try again later.',
-      );
-    } else {
-      sendError(res, 502, 'UPSTREAM_ERROR', 'The music service returned an error. Please try again later.');
+    if (isDailyQuotaError) {
+      return {
+        status: 503,
+        code: 'QUOTA_EXCEEDED',
+        message: 'Artist information is temporarily unavailable because the daily YouTube quota has been reached. Please try again after the daily reset.',
+      };
     }
+    if (isRateLimitError) {
+      return {
+        status: 429,
+        code: 'RATE_LIMITED',
+        message: 'YouTube is temporarily rate limiting artist requests. Please wait a moment and try again.',
+        headers: { 'Retry-After': '60' },
+      };
+    }
+    if (isConfigurationError) {
+      return {
+        status: 503,
+        code: 'CONFIGURATION_ERROR',
+        message: 'Artist information is not configured correctly on the server. Please try again later.',
+      };
+    }
+    return {
+      status: 502,
+      code: 'UPSTREAM_ERROR',
+      message: 'The music service returned an error. Please try again later.',
+    };
   };
 
   return async function artistHandler(req, res) {
@@ -422,187 +438,209 @@ export function createArtistHandler(options = {}) {
       }
       if (cached) cache.delete(cacheKey);
 
-      let channelId = requestedChannelId;
-      let resolvedChannelTitle = '';
+      const pendingRequest = inFlight.get(cacheKey);
+      if (pendingRequest) {
+        const shared = await pendingRequest;
+        if (shared.ok) {
+          sendJson(res, 200, shared.payload, {
+            'Cache-Control': SUCCESS_CACHE_CONTROL,
+            'X-Cache': 'COALESCED',
+          });
+        } else {
+          sendError(res, shared.status, shared.code, shared.message, shared.headers);
+        }
+        return;
+      }
 
-      if (!channelId) {
-        const searchUrl = new URL(YOUTUBE_SEARCH_ENDPOINT);
-        searchUrl.searchParams.set('part', 'snippet');
-        searchUrl.searchParams.set('type', 'channel');
-        searchUrl.searchParams.set('q', name);
-        searchUrl.searchParams.set('maxResults', '1');
-        searchUrl.searchParams.set('key', apiKey);
+      const fetchAndCache = async () => {
+        let channelId = requestedChannelId;
+        let resolvedChannelTitle = '';
 
-        let searchResult;
+        if (!channelId) {
+          const searchUrl = new URL(YOUTUBE_SEARCH_ENDPOINT);
+          searchUrl.searchParams.set('part', 'snippet');
+          searchUrl.searchParams.set('type', 'channel');
+          searchUrl.searchParams.set('q', name);
+          searchUrl.searchParams.set('maxResults', '1');
+          searchUrl.searchParams.set('key', apiKey);
+
+          let searchResult;
+          try {
+            searchResult = await requestJson(fetchImpl, searchUrl, upstreamTimeoutMs);
+          } catch (error) {
+            const isAbort = error?.name === 'AbortError';
+            log(isAbort ? 'warn' : 'error', isAbort ? 'upstream_timeout' : 'upstream_network_error', {
+              stage: 'channel_search',
+              errorName: typeof error?.name === 'string' ? error.name : 'Error',
+              causeCode: typeof error?.cause?.code === 'string' ? error.cause.code : null,
+            });
+            return isAbort
+              ? { ok: false, status: 504, code: 'UPSTREAM_TIMEOUT', message: 'The music service took too long to respond. Please try again.' }
+              : { ok: false, status: 502, code: 'UPSTREAM_UNAVAILABLE', message: 'The music service is currently unavailable. Please try again later.' };
+          }
+
+          if (!searchResult.ok) {
+            return { ok: false, ...mapUpstreamError(searchResult.status, searchResult.data) };
+          }
+          if (!searchResult.data || !Array.isArray(searchResult.data.items)) {
+            log('error', 'invalid_upstream_response', { stage: 'channel_search' });
+            return { ok: false, status: 502, code: 'INVALID_UPSTREAM_RESPONSE', message: 'The music service returned an unexpected response.' };
+          }
+
+          const match = searchResult.data.items.find((item) => {
+            const candidateId = item?.id?.channelId;
+            return typeof candidateId === 'string' && CHANNEL_ID_PATTERN.test(candidateId);
+          });
+          if (!match) {
+            return { ok: false, status: 404, code: 'ARTIST_NOT_FOUND', message: 'No matching YouTube channel was found for that artist name.' };
+          }
+          channelId = match.id.channelId;
+          resolvedChannelTitle = typeof match.snippet?.title === 'string' ? match.snippet.title : '';
+        }
+
+        const channelUrl = new URL(YOUTUBE_CHANNELS_ENDPOINT);
+        channelUrl.searchParams.set('part', 'snippet,contentDetails,statistics');
+        channelUrl.searchParams.set('id', channelId);
+        channelUrl.searchParams.set('key', apiKey);
+
+        let channelResult;
         try {
-          searchResult = await requestJson(fetchImpl, searchUrl, upstreamTimeoutMs);
+          channelResult = await requestJson(fetchImpl, channelUrl, upstreamTimeoutMs);
         } catch (error) {
           const isAbort = error?.name === 'AbortError';
           log(isAbort ? 'warn' : 'error', isAbort ? 'upstream_timeout' : 'upstream_network_error', {
-            stage: 'channel_search',
+            stage: 'channel_details',
             errorName: typeof error?.name === 'string' ? error.name : 'Error',
             causeCode: typeof error?.cause?.code === 'string' ? error.cause.code : null,
           });
-          if (isAbort) {
-            sendError(res, 504, 'UPSTREAM_TIMEOUT', 'The music service took too long to respond. Please try again.');
-          } else {
-            sendError(res, 502, 'UPSTREAM_UNAVAILABLE', 'The music service is currently unavailable. Please try again later.');
-          }
-          return;
+          return isAbort
+            ? { ok: false, status: 504, code: 'UPSTREAM_TIMEOUT', message: 'The music service took too long to respond. Please try again.' }
+            : { ok: false, status: 502, code: 'UPSTREAM_UNAVAILABLE', message: 'The music service is currently unavailable. Please try again later.' };
         }
 
-        if (!searchResult.ok) {
-          forwardUpstreamError(res, searchResult.status, searchResult.data);
-          return;
+        if (!channelResult.ok) {
+          return { ok: false, ...mapUpstreamError(channelResult.status, channelResult.data) };
         }
-        if (!searchResult.data || !Array.isArray(searchResult.data.items)) {
-          log('error', 'invalid_upstream_response', { stage: 'channel_search' });
-          sendError(res, 502, 'INVALID_UPSTREAM_RESPONSE', 'The music service returned an unexpected response.');
-          return;
+        if (!channelResult.data || !Array.isArray(channelResult.data.items)) {
+          log('error', 'invalid_upstream_response', { stage: 'channel_details' });
+          return { ok: false, status: 502, code: 'INVALID_UPSTREAM_RESPONSE', message: 'The music service returned an unexpected response.' };
         }
 
-        const match = searchResult.data.items.find((item) => {
-          const candidateId = item?.id?.channelId;
-          return typeof candidateId === 'string' && CHANNEL_ID_PATTERN.test(candidateId);
-        });
-        if (!match) {
-          sendError(res, 404, 'ARTIST_NOT_FOUND', 'No matching YouTube channel was found for that artist name.');
-          return;
+        const channelItem = channelResult.data.items[0];
+        const snippet = channelItem?.snippet;
+        if (
+          !channelItem ||
+          channelItem.id !== channelId ||
+          !snippet ||
+          typeof snippet.title !== 'string' ||
+          !snippet.title.trim()
+        ) {
+          return { ok: false, status: 404, code: 'ARTIST_NOT_FOUND', message: 'That YouTube channel could not be found or is unavailable.' };
         }
-        channelId = match.id.channelId;
-        resolvedChannelTitle = typeof match.snippet?.title === 'string' ? match.snippet.title : '';
-      }
 
-      const channelUrl = new URL(YOUTUBE_CHANNELS_ENDPOINT);
-      channelUrl.searchParams.set('part', 'snippet,contentDetails,statistics');
-      channelUrl.searchParams.set('id', channelId);
-      channelUrl.searchParams.set('key', apiKey);
+        const uploadsPlaylistId = channelItem?.contentDetails?.relatedPlaylists?.uploads;
+        let tracks = [];
+        let availableUploads = null;
 
-      let channelResult;
-      try {
-        channelResult = await requestJson(fetchImpl, channelUrl, upstreamTimeoutMs);
-      } catch (error) {
-        const isAbort = error?.name === 'AbortError';
-        log(isAbort ? 'warn' : 'error', isAbort ? 'upstream_timeout' : 'upstream_network_error', {
-          stage: 'channel_details',
-          errorName: typeof error?.name === 'string' ? error.name : 'Error',
-          causeCode: typeof error?.cause?.code === 'string' ? error.cause.code : null,
-        });
-        if (isAbort) {
-          sendError(res, 504, 'UPSTREAM_TIMEOUT', 'The music service took too long to respond. Please try again.');
-        } else {
-          sendError(res, 502, 'UPSTREAM_UNAVAILABLE', 'The music service is currently unavailable. Please try again later.');
-        }
-        return;
-      }
+        if (typeof uploadsPlaylistId === 'string' && UPLOADS_PLAYLIST_PATTERN.test(uploadsPlaylistId)) {
+          const uploadsUrl = new URL(YOUTUBE_PLAYLIST_ITEMS_ENDPOINT);
+          uploadsUrl.searchParams.set('part', 'snippet,contentDetails');
+          uploadsUrl.searchParams.set('playlistId', uploadsPlaylistId);
+          uploadsUrl.searchParams.set('maxResults', String(MAX_UPLOAD_TRACKS));
+          uploadsUrl.searchParams.set('key', apiKey);
 
-      if (!channelResult.ok) {
-        forwardUpstreamError(res, channelResult.status, channelResult.data);
-        return;
-      }
-      if (!channelResult.data || !Array.isArray(channelResult.data.items)) {
-        log('error', 'invalid_upstream_response', { stage: 'channel_details' });
-        sendError(res, 502, 'INVALID_UPSTREAM_RESPONSE', 'The music service returned an unexpected response.');
-        return;
-      }
-
-      const channelItem = channelResult.data.items[0];
-      const snippet = channelItem?.snippet;
-      if (
-        !channelItem ||
-        channelItem.id !== channelId ||
-        !snippet ||
-        typeof snippet.title !== 'string' ||
-        !snippet.title.trim()
-      ) {
-        sendError(res, 404, 'ARTIST_NOT_FOUND', 'That YouTube channel could not be found or is unavailable.');
-        return;
-      }
-
-      const uploadsPlaylistId = channelItem?.contentDetails?.relatedPlaylists?.uploads;
-      let tracks = [];
-      let availableUploads = null;
-
-      if (typeof uploadsPlaylistId === 'string' && UPLOADS_PLAYLIST_PATTERN.test(uploadsPlaylistId)) {
-        const uploadsUrl = new URL(YOUTUBE_PLAYLIST_ITEMS_ENDPOINT);
-        uploadsUrl.searchParams.set('part', 'snippet,contentDetails');
-        uploadsUrl.searchParams.set('playlistId', uploadsPlaylistId);
-        uploadsUrl.searchParams.set('maxResults', String(MAX_UPLOAD_TRACKS));
-        uploadsUrl.searchParams.set('key', apiKey);
-
-        try {
-          const uploadsResult = await requestJson(fetchImpl, uploadsUrl, upstreamTimeoutMs);
-          if (uploadsResult.ok && Array.isArray(uploadsResult.data?.items)) {
-            const normalizedTracks = normalizePlaylistItems(uploadsResult.data, snippet.title);
-            tracks = await attachDurations(normalizedTracks, {
-              apiKey,
-              fetchImpl,
-              timeoutMs: upstreamTimeoutMs,
-              log,
-            });
-            if (Number.isFinite(uploadsResult.data?.pageInfo?.totalResults)) {
-              availableUploads = uploadsResult.data.pageInfo.totalResults;
+          try {
+            const uploadsResult = await requestJson(fetchImpl, uploadsUrl, upstreamTimeoutMs);
+            if (uploadsResult.ok && Array.isArray(uploadsResult.data?.items)) {
+              const normalizedTracks = normalizePlaylistItems(uploadsResult.data, snippet.title);
+              tracks = await attachDurations(normalizedTracks, {
+                apiKey,
+                fetchImpl,
+                timeoutMs: upstreamTimeoutMs,
+                log,
+              });
+              if (Number.isFinite(uploadsResult.data?.pageInfo?.totalResults)) {
+                availableUploads = uploadsResult.data.pageInfo.totalResults;
+              }
+            } else if (!uploadsResult.ok) {
+              const reasons = extractUpstreamReasons(uploadsResult.data?.error);
+              log('warn', 'uploads_unavailable', { status: uploadsResult.status, reasons });
             }
-          } else if (!uploadsResult.ok) {
-            const reasons = extractUpstreamReasons(uploadsResult.data?.error);
-            log('warn', 'uploads_unavailable', { status: uploadsResult.status, reasons });
+          } catch (error) {
+            const isAbort = error?.name === 'AbortError';
+            log('warn', isAbort ? 'uploads_timeout' : 'uploads_error', {
+              errorName: typeof error?.name === 'string' ? error.name : 'Error',
+            });
           }
-        } catch (error) {
-          const isAbort = error?.name === 'AbortError';
-          log('warn', isAbort ? 'uploads_timeout' : 'uploads_error', {
-            errorName: typeof error?.name === 'string' ? error.name : 'Error',
-          });
         }
-      }
 
-      const customUrl = typeof snippet.customUrl === 'string' ? snippet.customUrl.trim().slice(0, 200) : '';
-      const description = typeof snippet.description === 'string' ? snippet.description.slice(0, 5000) : '';
-      const subscriberCount =
-        channelItem?.statistics?.hiddenSubscriberCount === true
-          ? null
-          : parseCount(channelItem?.statistics?.subscriberCount);
-      const videoCount = parseCount(channelItem?.statistics?.videoCount);
+        const customUrl = typeof snippet.customUrl === 'string' ? snippet.customUrl.trim().slice(0, 200) : '';
+        const description = typeof snippet.description === 'string' ? snippet.description.slice(0, 5000) : '';
+        const subscriberCount =
+          channelItem?.statistics?.hiddenSubscriberCount === true
+            ? null
+            : parseCount(channelItem?.statistics?.subscriberCount);
+        const videoCount = parseCount(channelItem?.statistics?.videoCount);
 
-      const payload = {
-        channel: {
-          channelId,
-          title: snippet.title,
-          description,
-          customUrl,
-          thumbnail: bestThumbnail(snippet.thumbnails),
-          publishedAt: normalizePublishedAt(snippet.publishedAt),
-          subscriberCount,
-          videoCount,
-          resolvedByName: !requestedChannelId,
-          resolvedChannelTitle: resolvedChannelTitle || snippet.title,
-        },
-        tracks,
-        collections: [
-          {
-            id: 'uploads',
-            title: 'Channel uploads',
-            kind: 'channel-uploads',
-            description:
-              'Recent videos from this YouTube channel’s public uploads playlist, ordered newest first. Derived from YouTube channel data — not an official album or verified discography.',
-            trackCount: availableUploads ?? tracks.length,
-            songs: tracks,
+        const payload = {
+          channel: {
+            channelId,
+            title: snippet.title,
+            description,
+            customUrl,
+            thumbnail: bestThumbnail(snippet.thumbnails),
+            publishedAt: normalizePublishedAt(snippet.publishedAt),
+            subscriberCount,
+            videoCount,
+            resolvedByName: !requestedChannelId,
+            resolvedChannelTitle: resolvedChannelTitle || snippet.title,
           },
-        ],
-        availableUploads,
-        source: 'youtube-data-api',
-        fetchedAt: new Date(timestamp).toISOString(),
+          tracks,
+          collections: [
+            {
+              id: 'uploads',
+              title: 'Channel uploads',
+              kind: 'channel-uploads',
+              description:
+                'Recent videos from this YouTube channel’s public uploads playlist, ordered newest first. Derived from YouTube channel data — not an official album or verified discography.',
+              trackCount: availableUploads ?? tracks.length,
+              songs: tracks,
+            },
+          ],
+          availableUploads,
+          source: 'youtube-data-api',
+          fetchedAt: new Date(timestamp).toISOString(),
+        };
+
+        cache.set(cacheKey, {
+          payload,
+          expiresAt: timestamp + cacheTtlMs,
+        });
+        if (cache.size > cacheMaxEntries) {
+          const oldestKey = cache.keys().next().value;
+          cache.delete(oldestKey);
+        }
+
+        return { ok: true, payload };
       };
 
-      cache.set(cacheKey, {
-        payload,
-        expiresAt: timestamp + cacheTtlMs,
-      });
-      if (cache.size > cacheMaxEntries) {
-        const oldestKey = cache.keys().next().value;
-        cache.delete(oldestKey);
+      const requestPromise = fetchAndCache();
+      inFlight.set(cacheKey, requestPromise);
+      let result;
+      try {
+        result = await requestPromise;
+      } finally {
+        if (inFlight.get(cacheKey) === requestPromise) {
+          inFlight.delete(cacheKey);
+        }
       }
 
-      sendJson(res, 200, payload, {
+      if (!result.ok) {
+        sendError(res, result.status, result.code, result.message, result.headers);
+        return;
+      }
+
+      sendJson(res, 200, result.payload, {
         'Cache-Control': SUCCESS_CACHE_CONTROL,
         'X-Cache': 'MISS',
       });

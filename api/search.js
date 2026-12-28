@@ -25,9 +25,12 @@ const RECENCY_WINDOWS_MS = {
   year: 365 * 24 * 60 * 60 * 1000,
 };
 
-const QUOTA_REASONS = new Set([
+const DAILY_QUOTA_REASONS = new Set([
   'quotaExceeded',
   'dailyLimitExceeded',
+]);
+
+const RATE_LIMIT_REASONS = new Set([
   'rateLimitExceeded',
   'userRateLimitExceeded',
 ]);
@@ -465,6 +468,7 @@ export function createSearchHandler(options = {}) {
   const upstreamTimeoutMs = options.upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS;
 
   const cache = new Map();
+  const inFlight = new Map();
   const rateBuckets = new Map();
 
   const log = (level, event, details = {}) => {
@@ -543,113 +547,174 @@ export function createSearchHandler(options = {}) {
       }
       if (cached) cache.delete(cacheKey);
 
-      const upstreamUrl = new URL(YOUTUBE_SEARCH_ENDPOINT);
-      upstreamUrl.searchParams.set('part', 'snippet');
-      upstreamUrl.searchParams.set('q', query);
-      upstreamUrl.searchParams.set('type', 'video');
-      upstreamUrl.searchParams.set('maxResults', String(MAX_ITEMS));
-      upstreamUrl.searchParams.set('videoCategoryId', '10');
-      upstreamUrl.searchParams.set('order', order);
-      if (recency !== 'any') {
-        const publishedAfter = new Date(timestamp - RECENCY_WINDOWS_MS[recency]).toISOString();
-        upstreamUrl.searchParams.set('publishedAfter', publishedAfter);
-      }
-      upstreamUrl.searchParams.set('key', apiKey);
-
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), upstreamTimeoutMs);
-      let upstreamResponse;
-      let data = null;
-
-      try {
-        upstreamResponse = await fetchImpl(upstreamUrl, {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-          signal: controller.signal,
-        });
-        data = await readJsonResponse(upstreamResponse);
-      } catch (error) {
-        const isAbort = error?.name === 'AbortError';
-        log(isAbort ? 'warn' : 'error', isAbort ? 'upstream_timeout' : 'upstream_network_error', {
-          errorName: typeof error?.name === 'string' ? error.name : 'Error',
-          causeCode: typeof error?.cause?.code === 'string' ? error.cause.code : null,
-        });
-        if (isAbort) {
-          sendError(res, 504, 'UPSTREAM_TIMEOUT', 'The music service took too long to respond. Please try again.');
+      const pendingRequest = inFlight.get(cacheKey);
+      if (pendingRequest) {
+        const shared = await pendingRequest;
+        if (shared.ok) {
+          sendJson(res, 200, shared.payload, {
+            'Cache-Control': SUCCESS_CACHE_CONTROL,
+            'X-Cache': 'COALESCED',
+          });
         } else {
-          sendError(res, 502, 'UPSTREAM_UNAVAILABLE', 'The music service is currently unavailable. Please try again later.');
-        }
-        return;
-      } finally {
-        clearTimeout(timeout);
-      }
-
-      if (!upstreamResponse.ok) {
-        const reasons = extractUpstreamReasons(data?.error);
-        const isQuotaError =
-          upstreamResponse.status === 429 || reasons.some((reason) => QUOTA_REASONS.has(reason));
-        const isConfigurationError = reasons.some((reason) => CONFIGURATION_REASONS.has(reason));
-
-        log('error', 'upstream_error', {
-          status: upstreamResponse.status,
-          reasons,
-        });
-
-        if (isQuotaError) {
-          sendError(
-            res,
-            503,
-            'QUOTA_EXCEEDED',
-            'Music search is temporarily unavailable because the service quota has been reached. Please try again later.',
-          );
-        } else if (isConfigurationError) {
-          sendError(
-            res,
-            503,
-            'CONFIGURATION_ERROR',
-            'Music search is not configured correctly on the server. Please try again later.',
-          );
-        } else {
-          sendError(res, 502, 'UPSTREAM_ERROR', 'The music service returned an error. Please try again later.');
+          sendError(res, shared.status, shared.code, shared.message, shared.headers);
         }
         return;
       }
 
-      if (!data || !Array.isArray(data.items)) {
-        log('error', 'invalid_upstream_response');
-        sendError(res, 502, 'INVALID_UPSTREAM_RESPONSE', 'The music service returned an unexpected response.');
-        return;
-      }
+      const fetchAndCache = async () => {
+        const upstreamUrl = new URL(YOUTUBE_SEARCH_ENDPOINT);
+        upstreamUrl.searchParams.set('part', 'snippet');
+        upstreamUrl.searchParams.set('q', query);
+        upstreamUrl.searchParams.set('type', 'video');
+        upstreamUrl.searchParams.set('maxResults', String(MAX_ITEMS));
+        upstreamUrl.searchParams.set('videoCategoryId', '10');
+        upstreamUrl.searchParams.set('order', order);
+        if (recency !== 'any') {
+          const publishedAfter = new Date(timestamp - RECENCY_WINDOWS_MS[recency]).toISOString();
+          upstreamUrl.searchParams.set('publishedAfter', publishedAfter);
+        }
+        upstreamUrl.searchParams.set('key', apiKey);
 
-      const normalizedItems = normalizeItems(data);
-      const items = await attachDurations(normalizedItems, {
-        apiKey,
-        fetchImpl,
-        timeoutMs: upstreamTimeoutMs,
-        log,
-      });
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), upstreamTimeoutMs);
+        let upstreamResponse;
+        let data = null;
 
-      const payload = {
-        items,
-        query,
-        order,
-        recency,
-        totalResults:
-          typeof data.pageInfo?.totalResults === 'number'
-            ? data.pageInfo.totalResults
-            : undefined,
+        try {
+          upstreamResponse = await fetchImpl(upstreamUrl, {
+            method: 'GET',
+            headers: { Accept: 'application/json' },
+            signal: controller.signal,
+          });
+          data = await readJsonResponse(upstreamResponse);
+        } catch (error) {
+          const isAbort = error?.name === 'AbortError';
+          log(isAbort ? 'warn' : 'error', isAbort ? 'upstream_timeout' : 'upstream_network_error', {
+            errorName: typeof error?.name === 'string' ? error.name : 'Error',
+            causeCode: typeof error?.cause?.code === 'string' ? error.cause.code : null,
+          });
+          if (isAbort) {
+            return {
+              ok: false,
+              status: 504,
+              code: 'UPSTREAM_TIMEOUT',
+              message: 'The music service took too long to respond. Please try again.',
+            };
+          }
+          return {
+            ok: false,
+            status: 502,
+            code: 'UPSTREAM_UNAVAILABLE',
+            message: 'The music service is currently unavailable. Please try again later.',
+          };
+        } finally {
+          clearTimeout(timeout);
+        }
+
+        if (!upstreamResponse.ok) {
+          const reasons = extractUpstreamReasons(data?.error);
+          const isDailyQuotaError = reasons.some((reason) => DAILY_QUOTA_REASONS.has(reason));
+          const isRateLimitError =
+            !isDailyQuotaError &&
+            (upstreamResponse.status === 429 || reasons.some((reason) => RATE_LIMIT_REASONS.has(reason)));
+          const isConfigurationError = reasons.some((reason) => CONFIGURATION_REASONS.has(reason));
+
+          log('error', 'upstream_error', {
+            status: upstreamResponse.status,
+            reasons,
+          });
+
+          if (isDailyQuotaError) {
+            return {
+              ok: false,
+              status: 503,
+              code: 'QUOTA_EXCEEDED',
+              message: 'The daily YouTube music quota has been reached. Search and new releases will resume after the daily reset. Please try again later.',
+            };
+          }
+          if (isRateLimitError) {
+            return {
+              ok: false,
+              status: 429,
+              code: 'RATE_LIMITED',
+              message: 'YouTube is temporarily rate limiting requests. Please wait a moment and try again.',
+              headers: { 'Retry-After': '60' },
+            };
+          }
+          if (isConfigurationError) {
+            return {
+              ok: false,
+              status: 503,
+              code: 'CONFIGURATION_ERROR',
+              message: 'Music search is not configured correctly on the server. Please try again later.',
+            };
+          }
+          return {
+            ok: false,
+            status: 502,
+            code: 'UPSTREAM_ERROR',
+            message: 'The music service returned an error. Please try again later.',
+          };
+        }
+
+        if (!data || !Array.isArray(data.items)) {
+          log('error', 'invalid_upstream_response');
+          return {
+            ok: false,
+            status: 502,
+            code: 'INVALID_UPSTREAM_RESPONSE',
+            message: 'The music service returned an unexpected response.',
+          };
+        }
+
+        const normalizedItems = normalizeItems(data);
+        const items = await attachDurations(normalizedItems, {
+          apiKey,
+          fetchImpl,
+          timeoutMs: upstreamTimeoutMs,
+          log,
+        });
+
+        const payload = {
+          items,
+          query,
+          order,
+          recency,
+          totalResults:
+            typeof data.pageInfo?.totalResults === 'number'
+              ? data.pageInfo.totalResults
+              : undefined,
+        };
+
+        cache.set(cacheKey, {
+          payload,
+          expiresAt: timestamp + cacheTtlMs,
+        });
+        if (cache.size > cacheMaxEntries) {
+          const oldestKey = cache.keys().next().value;
+          cache.delete(oldestKey);
+        }
+
+        return { ok: true, payload };
       };
 
-      cache.set(cacheKey, {
-        payload,
-        expiresAt: timestamp + cacheTtlMs,
-      });
-      if (cache.size > cacheMaxEntries) {
-        const oldestKey = cache.keys().next().value;
-        cache.delete(oldestKey);
+      const requestPromise = fetchAndCache();
+      inFlight.set(cacheKey, requestPromise);
+      let result;
+      try {
+        result = await requestPromise;
+      } finally {
+        if (inFlight.get(cacheKey) === requestPromise) {
+          inFlight.delete(cacheKey);
+        }
       }
 
-      sendJson(res, 200, payload, {
+      if (!result.ok) {
+        sendError(res, result.status, result.code, result.message, result.headers);
+        return;
+      }
+
+      sendJson(res, 200, result.payload, {
         'Cache-Control': SUCCESS_CACHE_CONTROL,
         'X-Cache': 'MISS',
       });

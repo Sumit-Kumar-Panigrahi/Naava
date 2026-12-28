@@ -5,7 +5,8 @@ import { NEW_RELEASE_MAX_AGE_DAYS } from '../lib/discovery.js';
 import { isDateWithinDays } from '../lib/format.js';
 
 const CLIENT_CACHE_TTL_MS = 5 * 60 * 1000;
-const CLIENT_CACHE_MAX_ENTRIES = 40;
+const CLIENT_CACHE_MAX_ENTRIES = 60;
+const sharedCatalogCache = new Map();
 
 function prepareItems(items, viewType, categoryId) {
   if (viewType === 'discover' && categoryId) {
@@ -19,10 +20,24 @@ function prepareItems(items, viewType, categoryId) {
     .sort((left, right) => Date.parse(right.publishedAt) - Date.parse(left.publishedAt));
 }
 
+function collectCachedPools(cacheMap, now) {
+  const allItems = [];
+  const trendingItems = [];
+  for (const [key, entry] of cacheMap.entries()) {
+    if (!entry || entry.expiresAt <= now || !Array.isArray(entry.items)) continue;
+    allItems.push(...entry.items);
+    if (key.startsWith('trending:') || key === 'discover:trending') {
+      trendingItems.push(...entry.items);
+    }
+  }
+  return { allItems, trendingItems };
+}
+
 export function useCatalog({ cacheKey, query, queries = null, order, recency, viewType, categoryId = '' }) {
-  const cacheRef = useRef(new Map());
+  const cacheRef = useRef(sharedCatalogCache);
   const forceRefreshRef = useRef(false);
   const [refreshToken, setRefreshToken] = useState(0);
+  const [cachedPools, setCachedPools] = useState({ allItems: [], trendingItems: [] });
   const [state, setState] = useState({
     key: '',
     items: [],
@@ -118,6 +133,7 @@ export function useCatalog({ cacheKey, query, queries = null, order, recency, vi
           loading: false,
           error: '',
         });
+        setCachedPools(collectCachedPools(cacheRef.current, Date.now()));
       } catch (error) {
         if (cancelled || error?.name === 'AbortError') return;
         setState({
@@ -143,6 +159,8 @@ export function useCatalog({ cacheKey, query, queries = null, order, recency, vi
 
   return {
     items: isCurrent ? state.items : [],
+    cachedPool: cachedPools.allItems,
+    cachedTrendingPool: cachedPools.trendingItems,
     query: isCurrent ? state.query : query,
     totalResults: isCurrent ? state.totalResults : null,
     isLoading: Boolean(cacheKey) && (!isCurrent || state.loading),

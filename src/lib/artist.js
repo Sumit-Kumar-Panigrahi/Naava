@@ -143,17 +143,37 @@ export function normalizeArtistPayload(raw) {
   };
 }
 
-export async function fetchArtist({ channelId = '', name = '' } = {}, { signal } = {}) {
-  const url = buildArtistUrl({ channelId, name });
-  if (url === '/api/artist') {
-    throw new ArtistError('Choose a valid artist name or channel to open this profile.', {
-      code: 'INVALID_QUERY',
-    });
-  }
+const inFlightArtistRequests = new Map();
 
+function createAbortError() {
+  const error = new Error('The operation was aborted.');
+  error.name = 'AbortError';
+  return error;
+}
+
+function raceWithAbort(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(createAbortError());
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(createAbortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+async function performArtistFetch(url) {
   let response;
   try {
-    response = await fetch(url, { signal, headers: { Accept: 'application/json' } });
+    response = await fetch(url, { headers: { Accept: 'application/json' } });
   } catch (error) {
     if (error?.name === 'AbortError') throw error;
     throw new ArtistError('Unable to reach the music service. Check your connection and try again.', {
@@ -177,6 +197,28 @@ export async function fetchArtist({ channelId = '', name = '' } = {}, { signal }
   }
 
   return normalizeArtistPayload(data);
+}
+
+export async function fetchArtist({ channelId = '', name = '' } = {}, { signal } = {}) {
+  const url = buildArtistUrl({ channelId, name });
+  if (url === '/api/artist') {
+    throw new ArtistError('Choose a valid artist name or channel to open this profile.', {
+      code: 'INVALID_QUERY',
+    });
+  }
+  if (signal?.aborted) throw createAbortError();
+
+  let shared = inFlightArtistRequests.get(url);
+  if (!shared) {
+    shared = performArtistFetch(url).finally(() => {
+      if (inFlightArtistRequests.get(url) === shared) {
+        inFlightArtistRequests.delete(url);
+      }
+    });
+    inFlightArtistRequests.set(url, shared);
+  }
+
+  return raceWithAbort(shared, signal);
 }
 
 export function findCollection(artist, collectionId) {
